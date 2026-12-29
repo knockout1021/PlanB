@@ -1,0 +1,57 @@
+name: Build cTrader cBot
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Trial3.cs'
+      - 'Trial3.csproj'
+      - '.github/workflows/build-ctrader.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        run: dotnet restore Trial3.csproj
+
+      - name: Build cTrader algorithm
+        run: dotnet build Trial3.csproj --configuration Release --no-restore
+
+      - name: Verify and stage .algo
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          mapfile -t algos < <(find . -type f -name '*.algo' -not -path './artifacts/*')
+          if [ "${#algos[@]}" -eq 0 ]; then
+            echo "Build completed but no .algo file was produced."
+            find . -maxdepth 5 -type f | sort
+            exit 1
+          fi
+          for file in "${algos[@]}"; do
+            cp "$file" "artifacts/$(basename "$file")"
+          done
+          ls -lh artifacts/*.algo
+
+      - name: Upload .algo artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trial3-cTrader-algo
+          path: artifacts/*.algo
+          if-no-files-found: error
+          retention-days: 30
