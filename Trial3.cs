@@ -5,10 +5,10 @@ using cAlgo.API.Internals;
 
 namespace cAlgo.Robots
 {
-    // Trend-following breakout for BTCUSD. Suggested starting timeframe: H4.
+    // Trend-following breakout for BTCUSD. Small accounts. Suggested starting timeframe: M15.
     // Untested: backtest and demo trade before risking money.
     [Robot(AccessRights = AccessRights.None, AddIndicators = true)]
-    public class BtcTrendBreakoutV2 : Robot
+    public class BtcSmallAccountV3 : Robot
     {
         [Parameter("Breakout bars", DefaultValue = 40, MinValue = 5)]
         public int BreakoutBars { get; set; }
@@ -19,13 +19,13 @@ namespace cAlgo.Robots
         [Parameter("ATR period", DefaultValue = 14, MinValue = 2)]
         public int AtrPeriod { get; set; }
 
-        [Parameter("Stop (ATR multiple)", DefaultValue = 3.0, MinValue = 0.5)]
+        [Parameter("Stop (ATR multiple)", DefaultValue = 1.5, MinValue = 0.5)]
         public double AtrMultiple { get; set; }
 
         [Parameter("Risk per trade %", DefaultValue = 0.5, MinValue = 0.1, MaxValue = 2)]
         public double RiskPercent { get; set; }
 
-        [Parameter("Max drawdown %", DefaultValue = 15, MinValue = 1)]
+        [Parameter("Max drawdown %", DefaultValue = 30, MinValue = 1)]
         public double MaxDrawdownPercent { get; set; }
 
         [Parameter("Max spread (% of price)", DefaultValue = 0.1, MinValue = 0.01)]
@@ -41,7 +41,10 @@ namespace cAlgo.Robots
         public int ExitBars { get; set; }
 
         private DirectionalMovementSystem _dms;
-        private const string Label = "BtcTrendBreakoutV2";
+        [Parameter("Max loss at min size %", DefaultValue = 10, MinValue = 1, MaxValue = 20)]
+        public double MinSizeRiskCap { get; set; }
+
+        private const string Label = "BtcSmallAccountV3";
         private ExponentialMovingAverage _ema;
         private AverageTrueRange _atr;
         private double _peakEquity;
@@ -129,8 +132,13 @@ namespace cAlgo.Robots
 
             if (volume < Symbol.VolumeInUnitsMin)
             {
-                Print("Skipped: minimum volume would exceed the risk limit.");
-                return;
+                volume = Symbol.VolumeInUnitsMin;
+                double loss = volume * stopPips * Symbol.PipValue;
+                if (loss > Account.Equity * MinSizeRiskCap / 100)
+                {
+                    Print("Skipped: minimum size would risk {0:F2}", loss);
+                    return;
+                }
             }
 
             volume = Math.Min(volume, Symbol.VolumeInUnitsMax);
