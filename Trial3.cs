@@ -16,16 +16,16 @@ namespace cAlgo.Robots
         [Parameter("Trend fast EMA", DefaultValue = 20, MinValue = 2)] public int TrendFast { get; set; }
         [Parameter("Trend slow EMA", DefaultValue = 50, MinValue = 3)] public int TrendSlow { get; set; }
         [Parameter("RSI period", DefaultValue = 14, MinValue = 2)] public int RsiPeriod { get; set; }
-        [Parameter("Minimum buy RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double BuyRsiMin { get; set; }
-        [Parameter("Maximum buy RSI", DefaultValue = 70.0, MinValue = 55, MaxValue = 85)] public double BuyRsiMax { get; set; }
-        [Parameter("Minimum sell RSI", DefaultValue = 30.0, MinValue = 15, MaxValue = 45)] public double SellRsiMin { get; set; }
-        [Parameter("Maximum sell RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double SellRsiMax { get; set; }
+        [Parameter("Minimum buy RSI", DefaultValue = 52.0, MinValue = 40, MaxValue = 60)] public double BuyRsiMin { get; set; }
+        [Parameter("Maximum buy RSI", DefaultValue = 68.0, MinValue = 55, MaxValue = 85)] public double BuyRsiMax { get; set; }
+        [Parameter("Minimum sell RSI", DefaultValue = 32.0, MinValue = 15, MaxValue = 45)] public double SellRsiMin { get; set; }
+        [Parameter("Maximum sell RSI", DefaultValue = 48.0, MinValue = 40, MaxValue = 60)] public double SellRsiMax { get; set; }
         [Parameter("ADX period", DefaultValue = 14, MinValue = 2)] public int AdxPeriod { get; set; }
-        [Parameter("Minimum ADX", DefaultValue = 15.0, MinValue = 5)] public double MinAdx { get; set; }
+        [Parameter("Minimum ADX", DefaultValue = 18.0, MinValue = 5)] public double MinAdx { get; set; }
         [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
         [Parameter("ATR stop multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double AtrStop { get; set; }
         [Parameter("Reward to risk", DefaultValue = 1.0, MinValue = 0.2)] public double Reward { get; set; }
-        [Parameter("Minimum candle body ATR", DefaultValue = 0.05, MinValue = 0)] public double MinBodyAtr { get; set; }
+        [Parameter("Minimum candle body ATR", DefaultValue = 0.12, MinValue = 0)] public double MinBodyAtr { get; set; }
         [Parameter("Maximum candle range ATR", DefaultValue = 2.2, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
         [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 1)] public double RiskPercent { get; set; }
         [Parameter("Maximum spread / ATR", DefaultValue = 0.15, MinValue = 0.01, MaxValue = 1)] public double MaxSpreadAtr { get; set; }
@@ -91,23 +91,35 @@ namespace cAlgo.Robots
 
             double candleRange = m5.HighPrices[closed] - m5.LowPrices[closed];
             double candleBody = Math.Abs(m5.ClosePrices[closed] - m5.OpenPrices[closed]);
-            if (candleRange > atr * MaxRangeAtr || candleBody < atr * MinBodyAtr) return;
+            if (candleRange <= 0 || candleRange > atr * MaxRangeAtr || candleBody < atr * MinBodyAtr) return;
 
+            // Reject weak reclaim candles that close far from the direction of the move.
+            double closeLocation = (m5.ClosePrices[closed] - m5.LowPrices[closed]) / candleRange;
+            bool strongBullClose = closeLocation >= 0.65;
+            bool strongBearClose = closeLocation <= 0.35;
+
+            // Require both M15 trend EMAs to be moving in the trade direction.
             bool bullishTrend = trendCloses[trendClosed] > trendFast[trendClosed]
                 && trendFast[trendClosed] > trendSlow[trendClosed]
-                && fast[closed] > slow[closed];
+                && trendFast[trendClosed] > trendFast[trendClosed - 1]
+                && trendSlow[trendClosed] >= trendSlow[trendClosed - 1]
+                && fast[closed] > slow[closed]
+                && fast[closed] > fast[prev];
             bool bearishTrend = trendCloses[trendClosed] < trendFast[trendClosed]
                 && trendFast[trendClosed] < trendSlow[trendClosed]
-                && fast[closed] < slow[closed];
+                && trendFast[trendClosed] < trendFast[trendClosed - 1]
+                && trendSlow[trendClosed] <= trendSlow[trendClosed - 1]
+                && fast[closed] < slow[closed]
+                && fast[closed] < fast[prev];
 
             bool buyReclaim = m5.ClosePrices[prev] <= fast[prev]
                 && m5.ClosePrices[closed] > fast[closed]
                 && m5.ClosePrices[closed] > m5.OpenPrices[closed]
-                && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax;
+                && strongBullClose && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax;
             bool sellReclaim = m5.ClosePrices[prev] >= fast[prev]
                 && m5.ClosePrices[closed] < fast[closed]
                 && m5.ClosePrices[closed] < m5.OpenPrices[closed]
-                && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax;
+                && strongBearClose && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax;
 
             if (adx >= MinAdx && plus > minus && bullishTrend && buyReclaim)
                 Open(TradeType.Buy, atr);
