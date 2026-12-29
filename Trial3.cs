@@ -216,11 +216,15 @@ namespace cAlgo.Robots
 
             var result = ExecuteMarketOrder(type, SymbolName, volume, Label, stopPips, targetPips);
             if (result.IsSuccessful)
+            {
                 initialRiskPips[result.Position.Id] = stopPips;
                 Print("{0} opened; volume={1}; SL={2:F2} pips; TP={3:F2} pips; planned risk={4:F2}",
                     type, volume, stopPips, targetPips, riskMoney);
+            }
             else
+            {
                 Print("Order rejected: {0}", result.Error);
+            }
         }
 
         private static double[] Closes(Bars bars, int count)
