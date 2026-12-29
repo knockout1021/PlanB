@@ -1,6 +1,12 @@
 name: Backtest Trial3 on cTrader
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'Trial3.cs'
+      - 'Trial3.CLI.csproj'
+      - '.github/workflows/backtest-ctrader.yml'
   workflow_dispatch:
     inputs:
       symbol:
@@ -13,11 +19,7 @@ on:
         required: true
         default: m5
         type: choice
-        options:
-          - m5
-          - m15
-          - m30
-          - h1
+        options: [m5, m15, m30, h1]
       start_date:
         description: Start date (dd/MM/yyyy, UTC)
         required: true
@@ -41,33 +43,15 @@ jobs:
   backtest:
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      CTRADER_CTID: ${{ secrets.CTRADER_CTID }}
+      CTRADER_PASSWORD: ${{ secrets.CTRADER_PASSWORD }}
+      CTRADER_ACCOUNT: ${{ secrets.CTRADER_ACCOUNT }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
         with:
           ref: main
-
-      - name: Check required cTrader secrets
-        env:
-          CTRADER_CTID: ${{ secrets.CTRADER_CTID }}
-          CTRADER_PASSWORD: ${{ secrets.CTRADER_PASSWORD }}
-          CTRADER_ACCOUNT: ${{ secrets.CTRADER_ACCOUNT }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          for name in CTRADER_CTID CTRADER_PASSWORD CTRADER_ACCOUNT; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error::Missing GitHub Actions secret: $name"
-              exit 1
-            fi
-          done
-
-      - name: Prepare credentials
-        env:
-          CTRADER_PASSWORD: ${{ secrets.CTRADER_PASSWORD }}
-        run: |
-          umask 077
-          printf '%s' "$CTRADER_PASSWORD" > "$RUNNER_TEMP/ctrader.pwd"
 
       - name: Pull official cTrader CLI
         run: docker pull ghcr.io/spotware/ctrader-console:latest
@@ -94,15 +78,21 @@ jobs:
           cp "${algos[0]}" artifacts/Trial3-CLI.algo
           ls -lh artifacts/Trial3-CLI.algo
 
-      - name: Run historical BTCUSD backtest
+      - name: Prepare credentials
+        if: env.CTRADER_PASSWORD != ''
+        shell: bash
+        run: |
+          umask 077
+          printf '%s' "$CTRADER_PASSWORD" > "$RUNNER_TEMP/ctrader.pwd"
+
+      - name: Run historical backtest
+        if: env.CTRADER_CTID != '' && env.CTRADER_PASSWORD != '' && env.CTRADER_ACCOUNT != ''
         env:
-          CTRADER_CTID: ${{ secrets.CTRADER_CTID }}
-          CTRADER_ACCOUNT: ${{ secrets.CTRADER_ACCOUNT }}
-          SYMBOL: ${{ inputs.symbol }}
-          PERIOD: ${{ inputs.period }}
-          START_DATE: ${{ inputs.start_date }}
-          END_DATE: ${{ inputs.end_date }}
-          STARTING_BALANCE: ${{ inputs.starting_balance }}
+          SYMBOL: ${{ inputs.symbol || 'BTCUSD' }}
+          PERIOD: ${{ inputs.period || 'm5' }}
+          START_DATE: ${{ inputs.start_date || '01/07/2026' }}
+          END_DATE: ${{ inputs.end_date || '29/12/2026' }}
+          STARTING_BALANCE: ${{ inputs.starting_balance || '10000' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -125,14 +115,16 @@ jobs:
               --report=/work/artifacts/Trial3-backtest.html \
               --report-json=/work/artifacts/Trial3-backtest.json
 
-      - name: Upload backtest report and logs
+      - name: Explain skipped backtest when secrets are not configured
+        if: env.CTRADER_CTID == '' || env.CTRADER_PASSWORD == '' || env.CTRADER_ACCOUNT == ''
+        run: echo "::notice::The .algo build completed. Add CTRADER_CTID, CTRADER_PASSWORD and CTRADER_ACCOUNT repository secrets to enable the historical backtest."
+
+      - name: Upload cBot and backtest results
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Trial3-backtest-results
-          path: |
-            artifacts/
-            ~/cAlgo/Data/cBots/Trial3/
+          path: artifacts/
           if-no-files-found: warn
           retention-days: 30
 
