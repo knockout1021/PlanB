@@ -3,10 +3,6 @@ name: Backtest Trial3 on cTrader
 on:
   push:
     branches: [main]
-    paths:
-      - 'Trial3.cs'
-      - 'Trial3.CLI.csproj'
-      - '.github/workflows/backtest-ctrader.yml'
   workflow_dispatch:
     inputs:
       symbol:
