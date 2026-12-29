@@ -22,19 +22,19 @@ namespace cAlgo.Robots
         [Parameter("Minimum sell RSI", DefaultValue = 32.0, MinValue = 15, MaxValue = 45)] public double SellRsiMin { get; set; }
         [Parameter("Maximum sell RSI", DefaultValue = 48.0, MinValue = 40, MaxValue = 60)] public double SellRsiMax { get; set; }
         [Parameter("ADX period", DefaultValue = 14, MinValue = 2)] public int AdxPeriod { get; set; }
-        [Parameter("Minimum ADX", DefaultValue = 18.0, MinValue = 5)] public double MinAdx { get; set; }
+        [Parameter("Minimum ADX", DefaultValue = 16.0, MinValue = 5)] public double MinAdx { get; set; }
         [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
         [Parameter("ATR stop multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double AtrStop { get; set; }
-        [Parameter("Reward to risk", DefaultValue = 1.35, MinValue = 0.2)] public double Reward { get; set; }
-        [Parameter("Break-even trigger R", DefaultValue = 0.75, MinValue = 0.2)] public double BreakEvenTriggerR { get; set; }
-        [Parameter("Break-even offset R", DefaultValue = 0.05, MinValue = 0)] public double BreakEvenOffsetR { get; set; }
-        [Parameter("Trailing start R", DefaultValue = 1.05, MinValue = 0.5)] public double TrailStartR { get; set; }
-        [Parameter("Trailing ATR multiplier", DefaultValue = 1.0, MinValue = 0.2)] public double TrailAtrMultiplier { get; set; }
-        [Parameter("Maximum entry distance ATR", DefaultValue = 1.0, MinValue = 0.2)] public double MaxEntryDistanceAtr { get; set; }
-        [Parameter("Minimum DI separation", DefaultValue = 3.0, MinValue = 0)] public double MinDiSeparation { get; set; }
-        [Parameter("Minimum candle body ATR", DefaultValue = 0.12, MinValue = 0)] public double MinBodyAtr { get; set; }
-        [Parameter("Maximum candle range ATR", DefaultValue = 2.2, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
-        [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 1)] public double RiskPercent { get; set; }
+        [Parameter("Reward to risk", DefaultValue = 1.2, MinValue = 0.2)] public double Reward { get; set; }
+        [Parameter("Break-even trigger R", DefaultValue = 1.0, MinValue = 0.2)] public double BreakEvenTriggerR { get; set; }
+        [Parameter("Break-even offset R", DefaultValue = 0.0, MinValue = 0)] public double BreakEvenOffsetR { get; set; }
+        [Parameter("Trailing start R", DefaultValue = 1.5, MinValue = 0.5)] public double TrailStartR { get; set; }
+        [Parameter("Trailing ATR multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double TrailAtrMultiplier { get; set; }
+        [Parameter("Maximum entry distance ATR", DefaultValue = 1.5, MinValue = 0.2)] public double MaxEntryDistanceAtr { get; set; }
+        [Parameter("Minimum DI separation", DefaultValue = 1.0, MinValue = 0)] public double MinDiSeparation { get; set; }
+        [Parameter("Minimum candle body ATR", DefaultValue = 0.08, MinValue = 0)] public double MinBodyAtr { get; set; }
+        [Parameter("Maximum candle range ATR", DefaultValue = 2.5, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
+        [Parameter("Risk percent", DefaultValue = 0.5, MinValue = 0.01, MaxValue = 1)] public double RiskPercent { get; set; }
         [Parameter("Maximum spread / ATR", DefaultValue = 0.15, MinValue = 0.01, MaxValue = 1)] public double MaxSpreadAtr { get; set; }
         [Parameter("Daily equity loss limit %", DefaultValue = 3.0, MinValue = 0.5, MaxValue = 20)] public double DailyLossLimitPercent { get; set; }
         [Parameter("Allow live account", DefaultValue = false)] public bool AllowLive { get; set; }
