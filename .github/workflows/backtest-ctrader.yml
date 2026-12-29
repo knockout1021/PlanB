@@ -49,33 +49,37 @@ jobs:
         with:
           ref: main
 
-      - name: Pull official cTrader CLI
-        run: docker pull ghcr.io/spotware/ctrader-console:5.9.11
+      - name: Set up .NET 6
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 6.0.x
 
-      - name: Build uploaded Trial3 cBot
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$GITHUB_WORKSPACE/.ctrader-documents" "$GITHUB_WORKSPACE/artifacts"
-          # Keep the CLI's own working directory (/app); changing it breaks its DLL entrypoint.
-          docker run --rm \
-            -e XDG_DOCUMENTS_DIR=/work/.ctrader-documents \
-            -v "$GITHUB_WORKSPACE:/work" \
-            ghcr.io/spotware/ctrader-console:5.9.11 \
-            build /work/Trial3.csproj -q
+      - name: Restore cTrader project
+        run: dotnet restore Trial3.csproj
+
+      - name: Compile uploaded Trial3.cs into .algo
+        run: dotnet build Trial3.csproj --configuration Release --no-restore
 
       - name: Stage compiled algorithm
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t algos < <(find "$GITHUB_WORKSPACE" -type f -name '*.algo' -not -path '*/artifacts/*')
-          if [ "${#algos[@]}" -eq 0 ]; then
-            echo "cTrader CLI build did not produce an .algo file."
-            find "$GITHUB_WORKSPACE" -maxdepth 7 -type f | sort
-            exit 1
+          mkdir -p artifacts
+          ALGO="$GITHUB_WORKSPACE/bin/Release/net6.0/PlanB.algo"
+          if [ ! -f "$ALGO" ]; then
+            mapfile -t algos < <(find "$GITHUB_WORKSPACE/bin" -type f -name '*.algo')
+            if [ "${#algos[@]}" -eq 0 ]; then
+              echo "The .NET build did not produce an .algo file."
+              find "$GITHUB_WORKSPACE" -maxdepth 7 -type f | sort
+              exit 1
+            fi
+            ALGO="${algos[0]}"
           fi
-          cp "${algos[0]}" "$GITHUB_WORKSPACE/artifacts/Trial3.algo"
+          cp "$ALGO" "$GITHUB_WORKSPACE/artifacts/Trial3.algo"
           ls -lh "$GITHUB_WORKSPACE/artifacts/Trial3.algo"
+
+      - name: Pull official cTrader CLI for backtesting
+        run: docker pull ghcr.io/spotware/ctrader-console:5.9.11
 
       - name: Prepare credentials
         if: env.CTRADER_PASSWORD != ''
