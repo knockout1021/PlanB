@@ -50,36 +50,32 @@ jobs:
           ref: main
 
       - name: Pull official cTrader CLI
-        run: docker pull ghcr.io/spotware/ctrader-console:latest
+        run: docker pull ghcr.io/spotware/ctrader-console:5.9.11
 
-      - name: Build cTrader algorithm
+      - name: Build uploaded Trial3 cBot
         shell: bash
         run: |
           set -euo pipefail
-          # Both project files contain the same project settings; remove the
-          # temporary CLI duplicate so cTrader's project discovery is unambiguous.
-          rm -f Trial3.CLI.csproj
-          # cTrader CLI 5.9 needs a writable Documents directory in headless Linux.
-          mkdir -p "$GITHUB_WORKSPACE/.ctrader-documents"
+          mkdir -p "$GITHUB_WORKSPACE/.ctrader-documents" "$GITHUB_WORKSPACE/artifacts"
+          # Keep the CLI's own working directory (/app); changing it breaks its DLL entrypoint.
           docker run --rm \
             -e XDG_DOCUMENTS_DIR=/work/.ctrader-documents \
             -v "$GITHUB_WORKSPACE:/work" \
-            -w /work \
             ghcr.io/spotware/ctrader-console:5.9.11 \
-            build ./Trial3.csproj -q
+            build /work/Trial3.csproj -q
+
       - name: Stage compiled algorithm
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p artifacts
-          mapfile -t algos < <(find . -type f -name '*.algo' -not -path './artifacts/*')
+          mapfile -t algos < <(find "$GITHUB_WORKSPACE" -type f -name '*.algo' -not -path '*/artifacts/*')
           if [ "${#algos[@]}" -eq 0 ]; then
             echo "cTrader CLI build did not produce an .algo file."
-            find . -maxdepth 6 -type f | sort
+            find "$GITHUB_WORKSPACE" -maxdepth 7 -type f | sort
             exit 1
           fi
-          cp "${algos[0]}" artifacts/Trial3-CLI.algo
-          ls -lh artifacts/Trial3-CLI.algo
+          cp "${algos[0]}" "$GITHUB_WORKSPACE/artifacts/Trial3.algo"
+          ls -lh "$GITHUB_WORKSPACE/artifacts/Trial3.algo"
 
       - name: Prepare credentials
         if: env.CTRADER_PASSWORD != ''
@@ -88,7 +84,7 @@ jobs:
           umask 077
           printf '%s' "$CTRADER_PASSWORD" > "$RUNNER_TEMP/ctrader.pwd"
 
-      - name: Run historical backtest
+      - name: Run BTCUSD M5 historical backtest
         if: env.CTRADER_CTID != '' && env.CTRADER_PASSWORD != '' && env.CTRADER_ACCOUNT != ''
         env:
           SYMBOL: ${{ inputs.symbol || 'BTCUSD' }}
@@ -102,9 +98,8 @@ jobs:
           docker run --rm \
             -v "$GITHUB_WORKSPACE:/work" \
             -v "$RUNNER_TEMP/ctrader.pwd:/run/secrets/ctrader.pwd:ro" \
-            -w /work \
-            ghcr.io/spotware/ctrader-console:latest \
-            backtest ./artifacts/Trial3-CLI.algo \
+            ghcr.io/spotware/ctrader-console:5.9.11 \
+            backtest /work/artifacts/Trial3.algo \
               --ctid="$CTRADER_CTID" \
               --pwd-file=/run/secrets/ctrader.pwd \
               --account="$CTRADER_ACCOUNT" \
@@ -114,19 +109,19 @@ jobs:
               --end="$END_DATE" \
               --data-mode=m1 \
               --balance="$STARTING_BALANCE" \
-              --commission-auto \
               --report=/work/artifacts/Trial3-backtest.html \
-              --report-json=/work/artifacts/Trial3-backtest.json
+              --report-json=/work/artifacts/Trial3-backtest.json \
+              --exit-on-stop
 
       - name: Explain skipped backtest when secrets are not configured
         if: env.CTRADER_CTID == '' || env.CTRADER_PASSWORD == '' || env.CTRADER_ACCOUNT == ''
-        run: echo "::notice::The .algo build completed. Add CTRADER_CTID, CTRADER_PASSWORD and CTRADER_ACCOUNT repository secrets to enable the historical backtest."
+        run: echo "::notice::The .algo was built. Add CTRADER_CTID, CTRADER_PASSWORD and CTRADER_ACCOUNT repository secrets to enable the historical backtest."
 
       - name: Upload cBot and backtest results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Trial3-backtest-results
+          name: Trial3-build-and-backtest
           path: artifacts/
           if-no-files-found: warn
           retention-days: 30
