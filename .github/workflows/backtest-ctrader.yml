@@ -29,7 +29,7 @@ on:
       starting_balance:
         description: Simulated starting balance
         required: true
-        default: '10000'
+        default: '2'
         type: string
 
 permissions:
@@ -95,7 +95,7 @@ jobs:
           PERIOD: ${{ inputs.period || 'm5' }}
           START_DATE: ${{ inputs.start_date || '01/07/2026' }}
           END_DATE: ${{ inputs.end_date || '29/12/2026' }}
-          STARTING_BALANCE: ${{ inputs.starting_balance || '10000' }}
+          STARTING_BALANCE: ${{ inputs.starting_balance || '2' }}
         shell: bash
         run: |
           set -euo pipefail
