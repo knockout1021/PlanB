@@ -56,6 +56,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # Both project files contain the same project settings; remove the
+          # temporary CLI duplicate so cTrader's project discovery is unambiguous.
+          rm -f Trial3.CLI.csproj
           # cTrader CLI 5.9 needs a writable Documents directory in headless Linux.
           mkdir -p "$GITHUB_WORKSPACE/.ctrader-documents"
           docker run --rm \
@@ -63,7 +66,7 @@ jobs:
             -v "$GITHUB_WORKSPACE:/work" \
             -w /work \
             ghcr.io/spotware/ctrader-console:5.9.11 \
-            build ./Trial3.CLI.csproj -q
+            build ./Trial3.csproj -q
       - name: Stage compiled algorithm
         shell: bash
         run: |
