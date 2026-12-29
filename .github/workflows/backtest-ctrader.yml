@@ -1,0 +1,141 @@
+name: Backtest Trial3 on cTrader
+
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: cTrader symbol name
+        required: true
+        default: BTCUSD
+        type: string
+      period:
+        description: cTrader timeframe
+        required: true
+        default: m5
+        type: choice
+        options:
+          - m5
+          - m15
+          - m30
+          - h1
+      start_date:
+        description: Start date (dd/MM/yyyy, UTC)
+        required: true
+        default: '01/07/2026'
+        type: string
+      end_date:
+        description: End date (dd/MM/yyyy, UTC)
+        required: true
+        default: '29/12/2026'
+        type: string
+      starting_balance:
+        description: Simulated starting balance
+        required: true
+        default: '10000'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Check required cTrader secrets
+        env:
+          CTRADER_CTID: ${{ secrets.CTRADER_CTID }}
+          CTRADER_PASSWORD: ${{ secrets.CTRADER_PASSWORD }}
+          CTRADER_ACCOUNT: ${{ secrets.CTRADER_ACCOUNT }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in CTRADER_CTID CTRADER_PASSWORD CTRADER_ACCOUNT; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing GitHub Actions secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Prepare credentials
+        env:
+          CTRADER_PASSWORD: ${{ secrets.CTRADER_PASSWORD }}
+        run: |
+          umask 077
+          printf '%s' "$CTRADER_PASSWORD" > "$RUNNER_TEMP/ctrader.pwd"
+
+      - name: Pull official cTrader CLI
+        run: docker pull ghcr.io/spotware/ctrader-console:latest
+
+      - name: Build .NET 8 cTrader algorithm
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            ghcr.io/spotware/ctrader-console:latest \
+            build ./Trial3.CLI.csproj
+
+      - name: Stage compiled algorithm
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          mapfile -t algos < <(find . -type f -name '*.algo' -not -path './artifacts/*')
+          if [ "${#algos[@]}" -eq 0 ]; then
+            echo "cTrader CLI build did not produce an .algo file."
+            find . -maxdepth 6 -type f | sort
+            exit 1
+          fi
+          cp "${algos[0]}" artifacts/Trial3-CLI.algo
+          ls -lh artifacts/Trial3-CLI.algo
+
+      - name: Run historical BTCUSD backtest
+        env:
+          CTRADER_CTID: ${{ secrets.CTRADER_CTID }}
+          CTRADER_ACCOUNT: ${{ secrets.CTRADER_ACCOUNT }}
+          SYMBOL: ${{ inputs.symbol }}
+          PERIOD: ${{ inputs.period }}
+          START_DATE: ${{ inputs.start_date }}
+          END_DATE: ${{ inputs.end_date }}
+          STARTING_BALANCE: ${{ inputs.starting_balance }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -v "$RUNNER_TEMP/ctrader.pwd:/run/secrets/ctrader.pwd:ro" \
+            -w /work \
+            ghcr.io/spotware/ctrader-console:latest \
+            backtest ./artifacts/Trial3-CLI.algo \
+              --ctid="$CTRADER_CTID" \
+              --pwd-file=/run/secrets/ctrader.pwd \
+              --account="$CTRADER_ACCOUNT" \
+              --symbol="$SYMBOL" \
+              --period="$PERIOD" \
+              --start="$START_DATE" \
+              --end="$END_DATE" \
+              --data-mode=m1 \
+              --balance="$STARTING_BALANCE" \
+              --commission-auto \
+              --report=/work/artifacts/Trial3-backtest.html \
+              --report-json=/work/artifacts/Trial3-backtest.json
+
+      - name: Upload backtest report and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Trial3-backtest-results
+          path: |
+            artifacts/
+            ~/cAlgo/Data/cBots/Trial3/
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Remove temporary credentials
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ctrader.pwd"
