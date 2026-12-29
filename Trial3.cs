@@ -1,4 +1,6 @@
-// cTrader port of trial3.mq5 (v1.10). Indicators are calculated the way MetaTrader 5 does them.
+// Trial3 high-selectivity cTrader cBot.
+// Uses closed-bar signals, multi-timeframe trend alignment, RSI pullback/reclaim,
+// ADX direction confirmation and conservative ATR exits. Win rate is not guaranteed.
 using System;
 using cAlgo.API;
 using cAlgo.API.Internals;
@@ -8,19 +10,21 @@ namespace cAlgo.Robots
     [Robot(AccessRights = AccessRights.None, TimeZone = TimeZones.UTC)]
     public class Trial3 : Robot
     {
-        [Parameter("Entry fast EMA", DefaultValue = 8, MinValue = 1)] public int EntryFast { get; set; }
-        [Parameter("Entry slow EMA", DefaultValue = 21, MinValue = 2)] public int EntrySlow { get; set; }
-        [Parameter("Trend fast EMA", DefaultValue = 50, MinValue = 1)] public int TrendFast { get; set; }
-        [Parameter("Trend slow EMA", DefaultValue = 200, MinValue = 2)] public int TrendSlow { get; set; }
+        [Parameter("Entry fast EMA", DefaultValue = 20, MinValue = 2)] public int EntryFast { get; set; }
+        [Parameter("Entry slow EMA", DefaultValue = 50, MinValue = 3)] public int EntrySlow { get; set; }
+        [Parameter("Trend fast EMA", DefaultValue = 50, MinValue = 2)] public int TrendFast { get; set; }
+        [Parameter("Trend slow EMA", DefaultValue = 200, MinValue = 3)] public int TrendSlow { get; set; }
         [Parameter("RSI period", DefaultValue = 14, MinValue = 2)] public int RsiPeriod { get; set; }
-        [Parameter("Buy RSI minimum", DefaultValue = 55.0)] public double BuyRsi { get; set; }
-        [Parameter("Sell RSI maximum", DefaultValue = 45.0)] public double SellRsi { get; set; }
+        [Parameter("RSI reclaim level", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double RsiLevel { get; set; }
+        [Parameter("RSI pullback depth", DefaultValue = 46.0, MinValue = 25, MaxValue = 49)] public double PullbackLevel { get; set; }
         [Parameter("ADX period", DefaultValue = 14, MinValue = 2)] public int AdxPeriod { get; set; }
-        [Parameter("Minimum ADX", DefaultValue = 20.0)] public double MinAdx { get; set; }
-        [Parameter("ATR period", DefaultValue = 14, MinValue = 1)] public int AtrPeriod { get; set; }
-        [Parameter("ATR stop multiplier", DefaultValue = 2.5)] public double AtrStop { get; set; }
-        [Parameter("Reward to risk", DefaultValue = 2.0)] public double Reward { get; set; }
-        [Parameter("Risk percent", DefaultValue = 0.5, MinValue = 0.01, MaxValue = 100)] public double RiskPercent { get; set; }
+        [Parameter("Minimum ADX", DefaultValue = 22.0, MinValue = 5)] public double MinAdx { get; set; }
+        [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
+        [Parameter("ATR stop multiplier", DefaultValue = 1.8, MinValue = 0.2)] public double AtrStop { get; set; }
+        [Parameter("Reward to risk", DefaultValue = 0.75, MinValue = 0.2)] public double Reward { get; set; }
+        [Parameter("Minimum candle body ATR", DefaultValue = 0.15, MinValue = 0)] public double MinBodyAtr { get; set; }
+        [Parameter("Maximum candle range ATR", DefaultValue = 1.3, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
+        [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 100)] public double RiskPercent { get; set; }
         [Parameter("Allow live account", DefaultValue = false)] public bool AllowLive { get; set; }
 
         private const string Label = "trial3";
@@ -31,47 +35,70 @@ namespace cAlgo.Robots
         {
             if (Account.IsLive && !AllowLive)
             {
-                Print("Stopped: this is a LIVE account. Turn on 'Allow live account' only if you mean it.");
+                Print("Stopped: live trading is disabled. Enable Allow live account only if intended.");
                 Stop();
                 return;
             }
+
             m5 = MarketData.GetBars(TimeFrame.Minute5);
             m15 = MarketData.GetBars(TimeFrame.Minute15);
-            while (m5.Count < 1000 && m5.LoadMoreHistory() > 0) { }
-            while (m15.Count < 1000 && m15.LoadMoreHistory() > 0) { }
+            while (m5.Count < Math.Max(EntrySlow, AtrPeriod) + 20 && m5.LoadMoreHistory() > 0) { }
+            while (m15.Count < TrendSlow + 20 && m15.LoadMoreHistory() > 0) { }
             lastBar = m5.OpenTimes.LastValue;
-            Print("trial3 started on {0}. M5 bars={1}, M15 bars={2}", SymbolName, m5.Count, m15.Count);
+            Print("Trial3 selective mode started on {0}; M5={1}, M15={2}", SymbolName, m5.Count, m15.Count);
         }
 
         protected override void OnTick()
         {
-            if (m5 == null || m5.OpenTimes.LastValue == lastBar) return;
+            if (m5 == null || m15 == null || m5.OpenTimes.LastValue == lastBar) return;
             lastBar = m5.OpenTimes.LastValue;
-            if (m5.Count < TrendSlow + 5 || m15.Count < TrendSlow + 5) return;
+
+            int closed = m5.Count - 2;
+            int trendClosed = m15.Count - 2;
+            if (closed < Math.Max(EntrySlow, AtrPeriod) + 5 || trendClosed < TrendSlow + 5) return;
             if (Positions.Find(Label, SymbolName) != null) return;
 
-            int n = m5.Count - 1;
-            int i = n - 1;
+            double[] closes = Closes(m5, closed + 1);
+            double[] fast = Ema(closes, EntryFast);
+            double[] slow = Ema(closes, EntrySlow);
+            double[] trendCloses = Closes(m15, trendClosed + 1);
+            double[] trendFast = Ema(trendCloses, TrendFast);
+            double[] trendSlow = Ema(trendCloses, TrendSlow);
 
-            double[] fast = Ema(Closes(m5, n), EntryFast), slow = Ema(Closes(m5, n), EntrySlow);
-            double[] trend = Closes(m15, m15.Count - 1);
-            double[] trendFast = Ema(trend, TrendFast), trendSlow = Ema(trend, TrendSlow);
-            double tf = trendFast[trend.Length - 1], ts = trendSlow[trend.Length - 1];
+            int prev = closed - 1;
+            double rsiNow = Rsi(closes, RsiPeriod);
+            double rsiPrev = Rsi(Closes(m5, closed), RsiPeriod);
 
-            double rsi = Rsi(Closes(m5, n), RsiPeriod);
             double adx, plus, minus;
-            Adx(n, AdxPeriod, out adx, out plus, out minus);
+            Adx(closed + 1, AdxPeriod, out adx, out plus, out minus);
+
             double atr = 0;
-            for (int k = n - AtrPeriod; k < n; k++) atr += TrueRange(k);
+            for (int k = closed - AtrPeriod + 1; k <= closed; k++) atr += TrueRange(k);
             atr /= AtrPeriod;
             if (atr <= 0) return;
 
-            bool crossUp = fast[i] > slow[i] && fast[i - 1] <= slow[i - 1];
-            bool crossDown = fast[i] < slow[i] && fast[i - 1] >= slow[i - 1];
+            double candleRange = m5.HighPrices[closed] - m5.LowPrices[closed];
+            double candleBody = Math.Abs(m5.ClosePrices[closed] - m5.OpenPrices[closed]);
+            if (candleRange > atr * MaxRangeAtr || candleBody < atr * MinBodyAtr) return;
 
-            if (crossUp && tf > ts && adx >= MinAdx && plus > minus && rsi >= BuyRsi)
+            bool bullishTrend = trendCloses[trendClosed] > trendFast[trendClosed]
+                && trendFast[trendClosed] > trendSlow[trendClosed]
+                && fast[closed] > slow[closed];
+            bool bearishTrend = trendCloses[trendClosed] < trendFast[trendClosed]
+                && trendFast[trendClosed] < trendSlow[trendClosed]
+                && fast[closed] < slow[closed];
+
+            bool bullishCandle = m5.ClosePrices[closed] > m5.OpenPrices[closed]
+                && m5.ClosePrices[closed] > fast[closed];
+            bool bearishCandle = m5.ClosePrices[closed] < m5.OpenPrices[closed]
+                && m5.ClosePrices[closed] < fast[closed];
+
+            bool buyReclaim = rsiPrev <= PullbackLevel && rsiNow >= RsiLevel;
+            bool sellReclaim = rsiPrev >= (100.0 - PullbackLevel) && rsiNow <= (100.0 - RsiLevel);
+
+            if (adx >= MinAdx && plus > minus && bullishTrend && bullishCandle && buyReclaim)
                 Open(TradeType.Buy, atr);
-            else if (crossDown && tf < ts && adx >= MinAdx && minus > plus && rsi <= SellRsi)
+            else if (adx >= MinAdx && minus > plus && bearishTrend && bearishCandle && sellReclaim)
                 Open(TradeType.Sell, atr);
         }
 
@@ -80,22 +107,17 @@ namespace cAlgo.Robots
             double distance = Math.Round(atr * AtrStop / Symbol.TickSize) * Symbol.TickSize;
             double stopPips = distance / Symbol.PipSize;
             double targetPips = stopPips * Reward;
-
             double riskMoney = Account.Balance * RiskPercent / 100.0;
             double lossPerUnit = stopPips * Symbol.PipValue;
             if (riskMoney <= 0 || lossPerUnit <= 0) return;
 
             double raw = riskMoney / lossPerUnit;
             double volume = Symbol.NormalizeVolumeInUnits(Math.Min(raw, Symbol.VolumeInUnitsMax), RoundingMode.Down);
-            if (raw < Symbol.VolumeInUnitsMin || volume < Symbol.VolumeInUnitsMin)
-            {
-                Print("Setup skipped: risk-sized volume {0} is below the minimum {1}", raw, Symbol.VolumeInUnitsMin);
-                return;
-            }
+            if (raw < Symbol.VolumeInUnitsMin || volume < Symbol.VolumeInUnitsMin) return;
 
             var result = ExecuteMarketOrder(type, SymbolName, volume, Label, stopPips, targetPips);
             if (result.IsSuccessful)
-                Print("{0} opened. Volume={1} stop={2} pips target={3} pips risk={4:F2}", type, volume, stopPips, targetPips, riskMoney);
+                Print("{0} opened; volume={1}; SL={2:F2} pips; TP={3:F2} pips; risk={4:F2}", type, volume, stopPips, targetPips, riskMoney);
             else
                 Print("Order rejected: {0}", result.Error);
         }
@@ -107,32 +129,42 @@ namespace cAlgo.Robots
             return values;
         }
 
-        private static double[] Ema(double[] v, int period)
+        private static double[] Ema(double[] values, int period)
         {
-            var e = new double[v.Length];
-            double a = 2.0 / (period + 1);
-            e[0] = v[0];
-            for (int k = 1; k < v.Length; k++) e[k] = e[k - 1] + a * (v[k] - e[k - 1]);
-            return e;
+            var result = new double[values.Length];
+            double alpha = 2.0 / (period + 1.0);
+            result[0] = values[0];
+            for (int k = 1; k < values.Length; k++)
+                result[k] = result[k - 1] + alpha * (values[k] - result[k - 1]);
+            return result;
         }
 
-        private static double Rsi(double[] c, int period)
+        private static double Rsi(double[] closes, int period)
         {
-            double up = 0, down = 0;
-            for (int k = 1; k < c.Length; k++)
+            if (closes.Length <= period) return 50;
+            double gain = 0, loss = 0;
+            for (int k = 1; k <= period; k++)
             {
-                double d = c[k] - c[k - 1], gain = Math.Max(d, 0), loss = Math.Max(-d, 0);
-                if (k <= period) { up += gain / period; down += loss / period; }
-                else { up = (up * (period - 1) + gain) / period; down = (down * (period - 1) + loss) / period; }
+                double change = closes[k] - closes[k - 1];
+                gain += Math.Max(change, 0);
+                loss += Math.Max(-change, 0);
             }
-            if (down == 0) return up == 0 ? 50 : 100;
-            return 100 - 100 / (1 + up / down);
+            gain /= period;
+            loss /= period;
+            for (int k = period + 1; k < closes.Length; k++)
+            {
+                double change = closes[k] - closes[k - 1];
+                gain = (gain * (period - 1) + Math.Max(change, 0)) / period;
+                loss = (loss * (period - 1) + Math.Max(-change, 0)) / period;
+            }
+            if (loss == 0) return gain == 0 ? 50 : 100;
+            return 100 - 100 / (1 + gain / loss);
         }
 
-        private double TrueRange(int k)
+        private double TrueRange(int index)
         {
-            double previous = m5.ClosePrices[k - 1];
-            return Math.Max(m5.HighPrices[k], previous) - Math.Min(m5.LowPrices[k], previous);
+            double previous = m5.ClosePrices[index - 1];
+            return Math.Max(m5.HighPrices[index], previous) - Math.Min(m5.LowPrices[index], previous);
         }
 
         private void Adx(int count, int period, out double adx, out double plus, out double minus)
