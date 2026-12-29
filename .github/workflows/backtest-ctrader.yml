@@ -52,14 +52,18 @@ jobs:
       - name: Pull official cTrader CLI
         run: docker pull ghcr.io/spotware/ctrader-console:latest
 
-      - name: Build .NET 8 cTrader algorithm
+      - name: Build cTrader algorithm
+        shell: bash
         run: |
+          set -euo pipefail
+          # cTrader CLI 5.9 needs a writable Documents directory in headless Linux.
+          mkdir -p "$GITHUB_WORKSPACE/.ctrader-documents"
           docker run --rm \
+            -e XDG_DOCUMENTS_DIR=/work/.ctrader-documents \
             -v "$GITHUB_WORKSPACE:/work" \
             -w /work \
-            ghcr.io/spotware/ctrader-console:latest \
-            build ./Trial3.CLI.csproj
-
+            ghcr.io/spotware/ctrader-console:5.9.11 \
+            build ./Trial3.CLI.csproj -q
       - name: Stage compiled algorithm
         shell: bash
         run: |
