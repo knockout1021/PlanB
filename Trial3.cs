@@ -3,6 +3,7 @@
 // Enhancements: spread-to-volatility entry filter, daily equity-loss lock, and equity-based sizing.
 // Keep the entry model intact to preserve its trading opportunities; validate with realistic costs.
 using System;
+using System.Collections.Generic;
 using cAlgo.API;
 using cAlgo.API.Internals;
 
@@ -24,7 +25,13 @@ namespace cAlgo.Robots
         [Parameter("Minimum ADX", DefaultValue = 18.0, MinValue = 5)] public double MinAdx { get; set; }
         [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
         [Parameter("ATR stop multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double AtrStop { get; set; }
-        [Parameter("Reward to risk", DefaultValue = 1.0, MinValue = 0.2)] public double Reward { get; set; }
+        [Parameter("Reward to risk", DefaultValue = 1.35, MinValue = 0.2)] public double Reward { get; set; }
+        [Parameter("Break-even trigger R", DefaultValue = 0.75, MinValue = 0.2)] public double BreakEvenTriggerR { get; set; }
+        [Parameter("Break-even offset R", DefaultValue = 0.05, MinValue = 0)] public double BreakEvenOffsetR { get; set; }
+        [Parameter("Trailing start R", DefaultValue = 1.05, MinValue = 0.5)] public double TrailStartR { get; set; }
+        [Parameter("Trailing ATR multiplier", DefaultValue = 1.0, MinValue = 0.2)] public double TrailAtrMultiplier { get; set; }
+        [Parameter("Maximum entry distance ATR", DefaultValue = 1.0, MinValue = 0.2)] public double MaxEntryDistanceAtr { get; set; }
+        [Parameter("Minimum DI separation", DefaultValue = 3.0, MinValue = 0)] public double MinDiSeparation { get; set; }
         [Parameter("Minimum candle body ATR", DefaultValue = 0.12, MinValue = 0)] public double MinBodyAtr { get; set; }
         [Parameter("Maximum candle range ATR", DefaultValue = 2.2, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
         [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 1)] public double RiskPercent { get; set; }
@@ -38,6 +45,7 @@ namespace cAlgo.Robots
         private DateTime tradingDay;
         private double dayStartEquity;
         private bool dailyLocked;
+        private readonly Dictionary<long, double> initialRiskPips = new Dictionary<long, double>();
 
         protected override void OnStart()
         {
@@ -61,6 +69,7 @@ namespace cAlgo.Robots
         protected override void OnTick()
         {
             UpdateDailyGuard();
+            ManageOpenPositions();
             if (dailyLocked || m5 == null || m15 == null || m5.OpenTimes.LastValue == lastBar) return;
             lastBar = m5.OpenTimes.LastValue;
 
@@ -115,16 +124,62 @@ namespace cAlgo.Robots
             bool buyReclaim = m5.ClosePrices[prev] <= fast[prev]
                 && m5.ClosePrices[closed] > fast[closed]
                 && m5.ClosePrices[closed] > m5.OpenPrices[closed]
-                && strongBullClose && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax;
+                && strongBullClose && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax
+                && (m5.ClosePrices[closed] - fast[closed]) <= atr * MaxEntryDistanceAtr;
             bool sellReclaim = m5.ClosePrices[prev] >= fast[prev]
                 && m5.ClosePrices[closed] < fast[closed]
                 && m5.ClosePrices[closed] < m5.OpenPrices[closed]
-                && strongBearClose && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax;
+                && strongBearClose && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax
+                && (fast[closed] - m5.ClosePrices[closed]) <= atr * MaxEntryDistanceAtr;
 
-            if (adx >= MinAdx && plus > minus && bullishTrend && buyReclaim)
+            if (adx >= MinAdx && plus - minus >= MinDiSeparation && bullishTrend && buyReclaim)
                 Open(TradeType.Buy, atr);
-            else if (adx >= MinAdx && minus > plus && bearishTrend && sellReclaim)
+            else if (adx >= MinAdx && minus - plus >= MinDiSeparation && bearishTrend && sellReclaim)
                 Open(TradeType.Sell, atr);
+        }
+
+        private void ManageOpenPositions()
+        {
+            foreach (var position in Positions.FindAll(Label, SymbolName))
+            {
+                double initialRisk;
+                if (!initialRiskPips.TryGetValue(position.Id, out initialRisk) || initialRisk <= 0)
+                    continue;
+
+                double favorablePips = position.Pips;
+                if (favorablePips < initialRisk * BreakEvenTriggerR)
+                    continue;
+
+                double offset = initialRisk * BreakEvenOffsetR * Symbol.PipSize;
+                double candidate;
+                if (position.TradeType == TradeType.Buy)
+                {
+                    candidate = position.EntryPrice + offset;
+                    if (favorablePips >= initialRisk * TrailStartR)
+                        candidate = Math.Max(candidate, Symbol.Bid - CurrentAtr() * TrailAtrMultiplier);
+                    if (candidate >= Symbol.Bid) continue;
+                    if (!position.StopLoss.HasValue || candidate > position.StopLoss.Value + Symbol.TickSize)
+                        position.ModifyStopLossPrice(Math.Round(candidate / Symbol.TickSize) * Symbol.TickSize);
+                }
+                else
+                {
+                    candidate = position.EntryPrice - offset;
+                    if (favorablePips >= initialRisk * TrailStartR)
+                        candidate = Math.Min(candidate, Symbol.Ask + CurrentAtr() * TrailAtrMultiplier);
+                    if (candidate <= Symbol.Ask) continue;
+                    if (!position.StopLoss.HasValue || candidate < position.StopLoss.Value - Symbol.TickSize)
+                        position.ModifyStopLossPrice(Math.Round(candidate / Symbol.TickSize) * Symbol.TickSize);
+                }
+            }
+        }
+
+        private double CurrentAtr()
+        {
+            int closed = m5.Count - 2;
+            if (closed < AtrPeriod + 1) return 0;
+            double atr = 0;
+            for (int k = closed - AtrPeriod + 1; k <= closed; k++) atr += TrueRange(k);
+            return atr / AtrPeriod;
         }
 
         private void UpdateDailyGuard()
@@ -161,6 +216,7 @@ namespace cAlgo.Robots
 
             var result = ExecuteMarketOrder(type, SymbolName, volume, Label, stopPips, targetPips);
             if (result.IsSuccessful)
+                initialRiskPips[result.Position.Id] = stopPips;
                 Print("{0} opened; volume={1}; SL={2:F2} pips; TP={3:F2} pips; planned risk={4:F2}",
                     type, volume, stopPips, targetPips, riskMoney);
             else
