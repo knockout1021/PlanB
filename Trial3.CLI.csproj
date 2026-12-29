@@ -10,7 +10,6 @@
     <Configuration>Release</Configuration>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Trial3.cs" />
     <PackageReference Include="cTrader.Automate" Version="1.0.21" />
   </ItemGroup>
 </Project>
