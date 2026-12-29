@@ -1,3 +1,4 @@
+# Build cTrader cBot from the main branch.
 name: Build cTrader cBot
 
 on:
