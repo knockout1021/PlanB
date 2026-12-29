@@ -8,7 +8,7 @@ namespace cAlgo.Robots
     // Trend-following breakout for BTCUSD. Suggested starting timeframe: H4.
     // Untested: backtest and demo trade before risking money.
     [Robot(AccessRights = AccessRights.None, AddIndicators = true)]
-    public class BtcTrendBreakout : Robot
+    public class BtcTrendBreakoutV2 : Robot
     {
         [Parameter("Breakout bars", DefaultValue = 40, MinValue = 5)]
         public int BreakoutBars { get; set; }
@@ -34,7 +34,14 @@ namespace cAlgo.Robots
         [Parameter("Allow shorts", DefaultValue = true)]
         public bool AllowShorts { get; set; }
 
-        private const string Label = "BtcTrendBreakout";
+        [Parameter("Min ADX", DefaultValue = 20, MinValue = 0)]
+        public double MinAdx { get; set; }
+
+        [Parameter("Exit channel bars", DefaultValue = 20, MinValue = 3)]
+        public int ExitBars { get; set; }
+
+        private DirectionalMovementSystem _dms;
+        private const string Label = "BtcTrendBreakoutV2";
         private ExponentialMovingAverage _ema;
         private AverageTrueRange _atr;
         private double _peakEquity;
@@ -44,6 +51,7 @@ namespace cAlgo.Robots
         {
             _ema = Indicators.ExponentialMovingAverage(Bars.ClosePrices, TrendPeriod);
             _atr = Indicators.AverageTrueRange(AtrPeriod, MovingAverageType.Exponential);
+            _dms = Indicators.DirectionalMovementSystem(14);
             _peakEquity = Account.Equity;
         }
 
@@ -63,7 +71,7 @@ namespace cAlgo.Robots
 
         protected override void OnBar()
         {
-            if (_halted || Bars.Count < Math.Max(TrendPeriod, BreakoutBars) + 3)
+            if (_halted || Bars.Count < Math.Max(TrendPeriod, Math.Max(BreakoutBars, ExitBars)) + 12)
                 return;
 
             double close = Bars.ClosePrices.Last(1);
@@ -72,8 +80,22 @@ namespace cAlgo.Robots
 
             if (open.Length > 0)
             {
+                double exitHigh = double.MinValue;
+                double exitLow = double.MaxValue;
+                for (int i = 2; i <= ExitBars + 1; i++)
+                {
+                    exitHigh = Math.Max(exitHigh, Bars.HighPrices.Last(i));
+                    exitLow = Math.Min(exitLow, Bars.LowPrices.Last(i));
+                }
+
                 foreach (var p in open)
-                    Trail(p, close, atr);
+                {
+                    bool exit = p.TradeType == TradeType.Buy ? close < exitLow : close > exitHigh;
+                    if (exit)
+                        ClosePosition(p);
+                    else
+                        Trail(p, close, atr);
+                }
                 return;
             }
 
@@ -89,9 +111,13 @@ namespace cAlgo.Robots
             }
 
             double ema = _ema.Result.Last(1);
-            if (close > high && close > ema)
+            double pastEma = _ema.Result.Last(11);
+            if (_dms.ADX.Last(1) < MinAdx)
+                return;
+
+            if (close > high && close > ema && ema > pastEma)
                 Enter(TradeType.Buy, atr);
-            else if (AllowShorts && close < low && close < ema)
+            else if (AllowShorts && close < low && close < ema && ema < pastEma)
                 Enter(TradeType.Sell, atr);
         }
 
