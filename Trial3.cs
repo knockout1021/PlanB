@@ -1,6 +1,6 @@
-// Trial3 high-selectivity cTrader cBot.
-// Uses closed-bar signals, multi-timeframe trend alignment, RSI pullback/reclaim,
-// ADX direction confirmation and conservative ATR exits. Win rate is not guaranteed.
+// Trial3 balanced-frequency cTrader cBot.
+// More frequent EMA pullback/reclaim entries with trend and momentum confirmation.
+// No win-rate or profitability guarantee; validate with realistic costs and out-of-sample data.
 using System;
 using cAlgo.API;
 using cAlgo.API.Internals;
@@ -10,20 +10,22 @@ namespace cAlgo.Robots
     [Robot(AccessRights = AccessRights.None, TimeZone = TimeZones.UTC)]
     public class Trial3 : Robot
     {
-        [Parameter("Entry fast EMA", DefaultValue = 20, MinValue = 2)] public int EntryFast { get; set; }
-        [Parameter("Entry slow EMA", DefaultValue = 50, MinValue = 3)] public int EntrySlow { get; set; }
-        [Parameter("Trend fast EMA", DefaultValue = 50, MinValue = 2)] public int TrendFast { get; set; }
-        [Parameter("Trend slow EMA", DefaultValue = 200, MinValue = 3)] public int TrendSlow { get; set; }
+        [Parameter("Entry fast EMA", DefaultValue = 9, MinValue = 2)] public int EntryFast { get; set; }
+        [Parameter("Entry slow EMA", DefaultValue = 21, MinValue = 3)] public int EntrySlow { get; set; }
+        [Parameter("Trend fast EMA", DefaultValue = 20, MinValue = 2)] public int TrendFast { get; set; }
+        [Parameter("Trend slow EMA", DefaultValue = 50, MinValue = 3)] public int TrendSlow { get; set; }
         [Parameter("RSI period", DefaultValue = 14, MinValue = 2)] public int RsiPeriod { get; set; }
-        [Parameter("RSI reclaim level", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double RsiLevel { get; set; }
-        [Parameter("RSI pullback depth", DefaultValue = 46.0, MinValue = 25, MaxValue = 49)] public double PullbackLevel { get; set; }
+        [Parameter("Minimum buy RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double BuyRsiMin { get; set; }
+        [Parameter("Maximum buy RSI", DefaultValue = 70.0, MinValue = 55, MaxValue = 85)] public double BuyRsiMax { get; set; }
+        [Parameter("Minimum sell RSI", DefaultValue = 30.0, MinValue = 15, MaxValue = 45)] public double SellRsiMin { get; set; }
+        [Parameter("Maximum sell RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double SellRsiMax { get; set; }
         [Parameter("ADX period", DefaultValue = 14, MinValue = 2)] public int AdxPeriod { get; set; }
-        [Parameter("Minimum ADX", DefaultValue = 22.0, MinValue = 5)] public double MinAdx { get; set; }
+        [Parameter("Minimum ADX", DefaultValue = 15.0, MinValue = 5)] public double MinAdx { get; set; }
         [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
-        [Parameter("ATR stop multiplier", DefaultValue = 1.8, MinValue = 0.2)] public double AtrStop { get; set; }
-        [Parameter("Reward to risk", DefaultValue = 0.75, MinValue = 0.2)] public double Reward { get; set; }
-        [Parameter("Minimum candle body ATR", DefaultValue = 0.15, MinValue = 0)] public double MinBodyAtr { get; set; }
-        [Parameter("Maximum candle range ATR", DefaultValue = 1.3, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
+        [Parameter("ATR stop multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double AtrStop { get; set; }
+        [Parameter("Reward to risk", DefaultValue = 1.0, MinValue = 0.2)] public double Reward { get; set; }
+        [Parameter("Minimum candle body ATR", DefaultValue = 0.05, MinValue = 0)] public double MinBodyAtr { get; set; }
+        [Parameter("Maximum candle range ATR", DefaultValue = 2.2, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
         [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 100)] public double RiskPercent { get; set; }
         [Parameter("Allow live account", DefaultValue = false)] public bool AllowLive { get; set; }
 
@@ -35,7 +37,7 @@ namespace cAlgo.Robots
         {
             if (Account.IsLive && !AllowLive)
             {
-                Print("Stopped: live trading is disabled. Enable Allow live account only if intended.");
+                Print("Stopped: live trading is disabled.");
                 Stop();
                 return;
             }
@@ -45,7 +47,7 @@ namespace cAlgo.Robots
             while (m5.Count < Math.Max(EntrySlow, AtrPeriod) + 20 && m5.LoadMoreHistory() > 0) { }
             while (m15.Count < TrendSlow + 20 && m15.LoadMoreHistory() > 0) { }
             lastBar = m5.OpenTimes.LastValue;
-            Print("Trial3 selective mode started on {0}; M5={1}, M15={2}", SymbolName, m5.Count, m15.Count);
+            Print("Trial3 balanced-frequency mode started on {0}; M5={1}, M15={2}", SymbolName, m5.Count, m15.Count);
         }
 
         protected override void OnTick()
@@ -67,15 +69,13 @@ namespace cAlgo.Robots
 
             int prev = closed - 1;
             double rsiNow = Rsi(closes, RsiPeriod);
-            double rsiPrev = Rsi(Closes(m5, closed), RsiPeriod);
-
-            double adx, plus, minus;
-            Adx(closed + 1, AdxPeriod, out adx, out plus, out minus);
-
             double atr = 0;
             for (int k = closed - AtrPeriod + 1; k <= closed; k++) atr += TrueRange(k);
             atr /= AtrPeriod;
             if (atr <= 0) return;
+
+            double adx, plus, minus;
+            Adx(closed + 1, AdxPeriod, out adx, out plus, out minus);
 
             double candleRange = m5.HighPrices[closed] - m5.LowPrices[closed];
             double candleBody = Math.Abs(m5.ClosePrices[closed] - m5.OpenPrices[closed]);
@@ -88,17 +88,19 @@ namespace cAlgo.Robots
                 && trendFast[trendClosed] < trendSlow[trendClosed]
                 && fast[closed] < slow[closed];
 
-            bool bullishCandle = m5.ClosePrices[closed] > m5.OpenPrices[closed]
-                && m5.ClosePrices[closed] > fast[closed];
-            bool bearishCandle = m5.ClosePrices[closed] < m5.OpenPrices[closed]
-                && m5.ClosePrices[closed] < fast[closed];
+            // Enter on a closed-bar reclaim of the fast EMA after a pullback.
+            bool buyReclaim = m5.ClosePrices[prev] <= fast[prev]
+                && m5.ClosePrices[closed] > fast[closed]
+                && m5.ClosePrices[closed] > m5.OpenPrices[closed]
+                && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax;
+            bool sellReclaim = m5.ClosePrices[prev] >= fast[prev]
+                && m5.ClosePrices[closed] < fast[closed]
+                && m5.ClosePrices[closed] < m5.OpenPrices[closed]
+                && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax;
 
-            bool buyReclaim = rsiPrev <= PullbackLevel && rsiNow >= RsiLevel;
-            bool sellReclaim = rsiPrev >= (100.0 - PullbackLevel) && rsiNow <= (100.0 - RsiLevel);
-
-            if (adx >= MinAdx && plus > minus && bullishTrend && bullishCandle && buyReclaim)
+            if (adx >= MinAdx && plus > minus && bullishTrend && buyReclaim)
                 Open(TradeType.Buy, atr);
-            else if (adx >= MinAdx && minus > plus && bearishTrend && bearishCandle && sellReclaim)
+            else if (adx >= MinAdx && minus > plus && bearishTrend && sellReclaim)
                 Open(TradeType.Sell, atr);
         }
 
