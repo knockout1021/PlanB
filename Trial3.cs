@@ -1,196 +1,131 @@
-// Trial3 balanced-frequency cTrader cBot.
-// More frequent EMA pullback/reclaim entries with trend and momentum confirmation.
-// No win-rate or profitability guarantee; validate with realistic costs and out-of-sample data.
 using System;
 using cAlgo.API;
+using cAlgo.API.Indicators;
 using cAlgo.API.Internals;
 
 namespace cAlgo.Robots
 {
-    [Robot(AccessRights = AccessRights.None, TimeZone = TimeZones.UTC)]
-    public class Trial3 : Robot
+    // Trend-following breakout for BTCUSD. Suggested starting timeframe: H4.
+    // Untested: backtest and demo trade before risking money.
+    [Robot(AccessRights = AccessRights.None, AddIndicators = true)]
+    public class BtcTrendBreakout : Robot
     {
-        [Parameter("Entry fast EMA", DefaultValue = 9, MinValue = 2)] public int EntryFast { get; set; }
-        [Parameter("Entry slow EMA", DefaultValue = 21, MinValue = 3)] public int EntrySlow { get; set; }
-        [Parameter("Trend fast EMA", DefaultValue = 20, MinValue = 2)] public int TrendFast { get; set; }
-        [Parameter("Trend slow EMA", DefaultValue = 50, MinValue = 3)] public int TrendSlow { get; set; }
-        [Parameter("RSI period", DefaultValue = 14, MinValue = 2)] public int RsiPeriod { get; set; }
-        [Parameter("Minimum buy RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double BuyRsiMin { get; set; }
-        [Parameter("Maximum buy RSI", DefaultValue = 70.0, MinValue = 55, MaxValue = 85)] public double BuyRsiMax { get; set; }
-        [Parameter("Minimum sell RSI", DefaultValue = 30.0, MinValue = 15, MaxValue = 45)] public double SellRsiMin { get; set; }
-        [Parameter("Maximum sell RSI", DefaultValue = 50.0, MinValue = 40, MaxValue = 60)] public double SellRsiMax { get; set; }
-        [Parameter("ADX period", DefaultValue = 14, MinValue = 2)] public int AdxPeriod { get; set; }
-        [Parameter("Minimum ADX", DefaultValue = 15.0, MinValue = 5)] public double MinAdx { get; set; }
-        [Parameter("ATR period", DefaultValue = 14, MinValue = 2)] public int AtrPeriod { get; set; }
-        [Parameter("ATR stop multiplier", DefaultValue = 1.5, MinValue = 0.2)] public double AtrStop { get; set; }
-        [Parameter("Reward to risk", DefaultValue = 1.0, MinValue = 0.2)] public double Reward { get; set; }
-        [Parameter("Minimum candle body ATR", DefaultValue = 0.05, MinValue = 0)] public double MinBodyAtr { get; set; }
-        [Parameter("Maximum candle range ATR", DefaultValue = 2.2, MinValue = 0.2)] public double MaxRangeAtr { get; set; }
-        [Parameter("Risk percent", DefaultValue = 0.25, MinValue = 0.01, MaxValue = 100)] public double RiskPercent { get; set; }
-        [Parameter("Allow live account", DefaultValue = false)] public bool AllowLive { get; set; }
+        [Parameter("Breakout bars", DefaultValue = 40, MinValue = 5)]
+        public int BreakoutBars { get; set; }
 
-        private const string Label = "trial3";
-        private Bars m5, m15;
-        private DateTime lastBar;
+        [Parameter("Trend EMA", DefaultValue = 200, MinValue = 20)]
+        public int TrendPeriod { get; set; }
+
+        [Parameter("ATR period", DefaultValue = 14, MinValue = 2)]
+        public int AtrPeriod { get; set; }
+
+        [Parameter("Stop (ATR multiple)", DefaultValue = 3.0, MinValue = 0.5)]
+        public double AtrMultiple { get; set; }
+
+        [Parameter("Risk per trade %", DefaultValue = 0.5, MinValue = 0.1, MaxValue = 2)]
+        public double RiskPercent { get; set; }
+
+        [Parameter("Max drawdown %", DefaultValue = 15, MinValue = 1)]
+        public double MaxDrawdownPercent { get; set; }
+
+        [Parameter("Max spread (% of price)", DefaultValue = 0.1, MinValue = 0.01)]
+        public double MaxSpreadPercent { get; set; }
+
+        [Parameter("Allow shorts", DefaultValue = true)]
+        public bool AllowShorts { get; set; }
+
+        private const string Label = "BtcTrendBreakout";
+        private ExponentialMovingAverage _ema;
+        private AverageTrueRange _atr;
+        private double _peakEquity;
+        private bool _halted;
 
         protected override void OnStart()
         {
-            if (Account.IsLive && !AllowLive)
-            {
-                Print("Stopped: live trading is disabled.");
-                Stop();
-                return;
-            }
-
-            m5 = MarketData.GetBars(TimeFrame.Minute5);
-            m15 = MarketData.GetBars(TimeFrame.Minute15);
-            while (m5.Count < Math.Max(EntrySlow, AtrPeriod) + 20 && m5.LoadMoreHistory() > 0) { }
-            while (m15.Count < TrendSlow + 20 && m15.LoadMoreHistory() > 0) { }
-            lastBar = m5.OpenTimes.LastValue;
-            Print("Trial3 balanced-frequency mode started on {0}; M5={1}, M15={2}", SymbolName, m5.Count, m15.Count);
+            _ema = Indicators.ExponentialMovingAverage(Bars.ClosePrices, TrendPeriod);
+            _atr = Indicators.AverageTrueRange(AtrPeriod, MovingAverageType.Exponential);
+            _peakEquity = Account.Equity;
         }
 
         protected override void OnTick()
         {
-            if (m5 == null || m15 == null || m5.OpenTimes.LastValue == lastBar) return;
-            lastBar = m5.OpenTimes.LastValue;
-
-            int closed = m5.Count - 2;
-            int trendClosed = m15.Count - 2;
-            if (closed < Math.Max(EntrySlow, AtrPeriod) + 5 || trendClosed < TrendSlow + 5) return;
-            if (Positions.Find(Label, SymbolName) != null) return;
-
-            double[] closes = Closes(m5, closed + 1);
-            double[] fast = Ema(closes, EntryFast);
-            double[] slow = Ema(closes, EntrySlow);
-            double[] trendCloses = Closes(m15, trendClosed + 1);
-            double[] trendFast = Ema(trendCloses, TrendFast);
-            double[] trendSlow = Ema(trendCloses, TrendSlow);
-
-            int prev = closed - 1;
-            double rsiNow = Rsi(closes, RsiPeriod);
-            double atr = 0;
-            for (int k = closed - AtrPeriod + 1; k <= closed; k++) atr += TrueRange(k);
-            atr /= AtrPeriod;
-            if (atr <= 0) return;
-
-            double adx, plus, minus;
-            Adx(closed + 1, AdxPeriod, out adx, out plus, out minus);
-
-            double candleRange = m5.HighPrices[closed] - m5.LowPrices[closed];
-            double candleBody = Math.Abs(m5.ClosePrices[closed] - m5.OpenPrices[closed]);
-            if (candleRange > atr * MaxRangeAtr || candleBody < atr * MinBodyAtr) return;
-
-            bool bullishTrend = trendCloses[trendClosed] > trendFast[trendClosed]
-                && trendFast[trendClosed] > trendSlow[trendClosed]
-                && fast[closed] > slow[closed];
-            bool bearishTrend = trendCloses[trendClosed] < trendFast[trendClosed]
-                && trendFast[trendClosed] < trendSlow[trendClosed]
-                && fast[closed] < slow[closed];
-
-            // Enter on a closed-bar reclaim of the fast EMA after a pullback.
-            bool buyReclaim = m5.ClosePrices[prev] <= fast[prev]
-                && m5.ClosePrices[closed] > fast[closed]
-                && m5.ClosePrices[closed] > m5.OpenPrices[closed]
-                && rsiNow >= BuyRsiMin && rsiNow <= BuyRsiMax;
-            bool sellReclaim = m5.ClosePrices[prev] >= fast[prev]
-                && m5.ClosePrices[closed] < fast[closed]
-                && m5.ClosePrices[closed] < m5.OpenPrices[closed]
-                && rsiNow >= SellRsiMin && rsiNow <= SellRsiMax;
-
-            if (adx >= MinAdx && plus > minus && bullishTrend && buyReclaim)
-                Open(TradeType.Buy, atr);
-            else if (adx >= MinAdx && minus > plus && bearishTrend && sellReclaim)
-                Open(TradeType.Sell, atr);
-        }
-
-        private void Open(TradeType type, double atr)
-        {
-            double distance = Math.Round(atr * AtrStop / Symbol.TickSize) * Symbol.TickSize;
-            double stopPips = distance / Symbol.PipSize;
-            double targetPips = stopPips * Reward;
-            double riskMoney = Account.Balance * RiskPercent / 100.0;
-            double lossPerUnit = stopPips * Symbol.PipValue;
-            if (riskMoney <= 0 || lossPerUnit <= 0) return;
-
-            double raw = riskMoney / lossPerUnit;
-            double volume = Symbol.NormalizeVolumeInUnits(Math.Min(raw, Symbol.VolumeInUnitsMax), RoundingMode.Down);
-            if (raw < Symbol.VolumeInUnitsMin || volume < Symbol.VolumeInUnitsMin) return;
-
-            var result = ExecuteMarketOrder(type, SymbolName, volume, Label, stopPips, targetPips);
-            if (result.IsSuccessful)
-                Print("{0} opened; volume={1}; SL={2:F2} pips; TP={3:F2} pips; risk={4:F2}", type, volume, stopPips, targetPips, riskMoney);
-            else
-                Print("Order rejected: {0}", result.Error);
-        }
-
-        private static double[] Closes(Bars bars, int count)
-        {
-            var values = new double[count];
-            for (int k = 0; k < count; k++) values[k] = bars.ClosePrices[k];
-            return values;
-        }
-
-        private static double[] Ema(double[] values, int period)
-        {
-            var result = new double[values.Length];
-            double alpha = 2.0 / (period + 1.0);
-            result[0] = values[0];
-            for (int k = 1; k < values.Length; k++)
-                result[k] = result[k - 1] + alpha * (values[k] - result[k - 1]);
-            return result;
-        }
-
-        private static double Rsi(double[] closes, int period)
-        {
-            if (closes.Length <= period) return 50;
-            double gain = 0, loss = 0;
-            for (int k = 1; k <= period; k++)
+            _peakEquity = Math.Max(_peakEquity, Account.Equity);
+            if (!_halted && Account.Equity <= _peakEquity * (1 - MaxDrawdownPercent / 100))
             {
-                double change = closes[k] - closes[k - 1];
-                gain += Math.Max(change, 0);
-                loss += Math.Max(-change, 0);
+                _halted = true;
+                Print("Max drawdown reached. Closing and halting.");
             }
-            gain /= period;
-            loss /= period;
-            for (int k = period + 1; k < closes.Length; k++)
-            {
-                double change = closes[k] - closes[k - 1];
-                gain = (gain * (period - 1) + Math.Max(change, 0)) / period;
-                loss = (loss * (period - 1) + Math.Max(-change, 0)) / period;
-            }
-            if (loss == 0) return gain == 0 ? 50 : 100;
-            return 100 - 100 / (1 + gain / loss);
+
+            if (_halted)
+                foreach (var p in Positions.FindAll(Label, SymbolName))
+                    ClosePosition(p);
         }
 
-        private double TrueRange(int index)
+        protected override void OnBar()
         {
-            double previous = m5.ClosePrices[index - 1];
-            return Math.Max(m5.HighPrices[index], previous) - Math.Min(m5.LowPrices[index], previous);
+            if (_halted || Bars.Count < Math.Max(TrendPeriod, BreakoutBars) + 3)
+                return;
+
+            double close = Bars.ClosePrices.Last(1);
+            double atr = _atr.Result.Last(1);
+            var open = Positions.FindAll(Label, SymbolName);
+
+            if (open.Length > 0)
+            {
+                foreach (var p in open)
+                    Trail(p, close, atr);
+                return;
+            }
+
+            if (Symbol.Spread > close * MaxSpreadPercent / 100)
+                return;
+
+            double high = double.MinValue;
+            double low = double.MaxValue;
+            for (int i = 2; i <= BreakoutBars + 1; i++)
+            {
+                high = Math.Max(high, Bars.HighPrices.Last(i));
+                low = Math.Min(low, Bars.LowPrices.Last(i));
+            }
+
+            double ema = _ema.Result.Last(1);
+            if (close > high && close > ema)
+                Enter(TradeType.Buy, atr);
+            else if (AllowShorts && close < low && close < ema)
+                Enter(TradeType.Sell, atr);
         }
 
-        private void Adx(int count, int period, out double adx, out double plus, out double minus)
+        private void Enter(TradeType type, double atr)
         {
-            var p = new double[count];
-            var m = new double[count];
-            for (int k = 1; k < count; k++)
+            double stopPips = atr * AtrMultiple / Symbol.PipSize;
+            double riskMoney = Account.Equity * RiskPercent / 100;
+            double volume = Symbol.VolumeForFixedRisk(riskMoney, stopPips, RoundingMode.Down);
+
+            if (volume < Symbol.VolumeInUnitsMin)
             {
-                double up = Math.Max(m5.HighPrices[k] - m5.HighPrices[k - 1], 0);
-                double down = Math.Max(m5.LowPrices[k - 1] - m5.LowPrices[k], 0);
-                if (up > down) down = 0;
-                else if (down > up) up = 0;
-                else { up = 0; down = 0; }
-                double tr = TrueRange(k);
-                p[k] = tr > 0 ? 100 * up / tr : 0;
-                m[k] = tr > 0 ? 100 * down / tr : 0;
+                Print("Skipped: minimum volume would exceed the risk limit.");
+                return;
             }
-            double[] pd = Ema(p, period), md = Ema(m, period);
-            var dx = new double[count];
-            for (int k = 0; k < count; k++)
-                dx[k] = pd[k] + md[k] > 0 ? 100 * Math.Abs(pd[k] - md[k]) / (pd[k] + md[k]) : 0;
-            adx = Ema(dx, period)[count - 1];
-            plus = pd[count - 1];
-            minus = md[count - 1];
+
+            volume = Math.Min(volume, Symbol.VolumeInUnitsMax);
+            var result = ExecuteMarketOrder(type, SymbolName, volume, Label, stopPips, null);
+            if (!result.IsSuccessful)
+                Print("Order failed: {0}", result.Error);
+        }
+
+        private void Trail(Position p, double close, double atr)
+        {
+            bool isLong = p.TradeType == TradeType.Buy;
+            double stop = Math.Round(
+                isLong ? close - atr * AtrMultiple : close + atr * AtrMultiple,
+                Symbol.Digits);
+
+            bool better = p.StopLoss == null ||
+                          (isLong ? stop > p.StopLoss.Value : stop < p.StopLoss.Value);
+            bool valid = isLong ? stop < Symbol.Bid : stop > Symbol.Ask;
+
+            if (better && valid)
+                p.ModifyStopLossPrice(stop);
         }
     }
 }
