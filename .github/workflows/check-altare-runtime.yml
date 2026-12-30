@@ -1,4 +1,4 @@
-name: Diagnose Altare runtime capabilities
+name: Verify Altare Deriv bot process
 
 on:
   workflow_dispatch:
@@ -15,11 +15,11 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  diagnose:
+  verify:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Validate connection secrets and prepare SSH
+      - name: Prepare SSH
         shell: bash
         env:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
@@ -40,7 +40,7 @@ jobs:
           ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
           chmod 600 "$HOME/.ssh/known_hosts"
 
-      - name: Inspect Altare process environment without exposing secrets
+      - name: Verify detached supervisor and Deriv activity
         shell: bash
         env:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
@@ -52,40 +52,35 @@ jobs:
           export SSHPASS="$ALTARE_PASSWORD"
           sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes "$ALTARE_USER@$ALTARE_HOST" 'bash -s' <<'REMOTE'
           set +e
-          echo "=== HOST / IDENTITY ==="
-          uname -a
-          id
-          printf 'HOME=%s\nPWD=%s\n' "$HOME" "$PWD"
+          cd /opt/planb || exit 2
+          echo "=== DETACHED SUPERVISOR ==="
+          PID="$(cat bot.pid 2>/dev/null)"
+          echo "PID file: ${PID:-missing}"
+          LIVE=0
+          if [[ "$PID" =~ ^[0-9]+$ ]] && kill -0 "$PID" 2>/dev/null; then
+            ps -p "$PID" -o pid=,ppid=,stat=,etime=,comm=
+            LIVE=1
+          else
+            echo "Supervisor is not running."
+          fi
           echo
-          echo "=== AVAILABLE RUNTIME TOOLS ==="
-          for x in python3 python pip3 systemctl service supervisorctl supervisord pm2 node npm tmux screen nohup setsid crontab flock; do
-            printf '%-14s' "$x"
-            command -v "$x" 2>/dev/null || echo unavailable
-          done
+          echo "=== BOT PROCESS ==="
+          pgrep -af 'venv/bin/python.*differs.py' || true
           echo
-          echo "=== PYTHON ==="
-          python3 --version 2>&1
-          python3 -m venv --help >/dev/null 2>&1 && echo "venv module: available" || echo "venv module: unavailable"
+          echo "=== RECENT BOT OUTPUT ==="
+          tail -45 bot.log 2>/dev/null || true
           echo
-          echo "=== WRITE PERMISSIONS ==="
-          for p in /opt /opt/planb "$HOME"; do
-            if [ -d "$p" ] && [ -w "$p" ]; then echo "writable: $p"; elif [ -d "$p" ]; then echo "not writable: $p"; else echo "missing: $p"; fi
-          done
-          echo
-          echo "=== EXISTING BOT FILES (NO CONTENTS) ==="
-          ls -ld /opt/planb /opt/planb/venv /opt/planb/differs.py /opt/planb/deriv.env 2>&1
-          echo
-          echo "=== RELEVANT PROCESSES ==="
-          ps -eo pid,ppid,stat,etime,comm,args 2>/dev/null | grep -E '[d]iffers.py|[p]lanb-deriv|[p]ython' | head -30
-          echo
-          echo "=== SUPERVISOR / SERVICE HINTS ==="
-          for d in /etc/supervisor /etc/supervisord.conf /etc/service /run/systemd/system /proc/1; do
-            [ -e "$d" ] && ls -ld "$d"
-          done
-          echo
-          echo "=== ENVIRONMENT TYPE (SAFE FILTER) ==="
-          printf 'HOME=%s\nPWD=%s\nSHELL=%s\n' "$HOME" "$PWD" "$SHELL"
-          [ -n "${container:-}" ] && printf 'container=%s\n' "$container"
-          [ -n "${KUBERNETES_SERVICE_HOST:-}" ] && echo "Kubernetes environment: yes"
+          echo "=== RECENT SUPERVISOR OUTPUT ==="
+          tail -15 supervisor.log 2>/dev/null || true
+          if [ "$LIVE" -ne 1 ]; then
+            echo "::error::Detached supervisor is not alive."
+            exit 1
+          fi
+          if ! pgrep -f '[v]env/bin/python.*differs.py' >/dev/null 2>&1; then
+            echo "::error::Supervisor is alive but the Python bot is not currently running; inspect bot.log for its restart reason."
+            exit 1
+          fi
           REMOTE
+          STATUS=$?
           unset SSHPASS ALTARE_PASSWORD
+          exit "$STATUS"
