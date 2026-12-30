@@ -128,7 +128,8 @@ async def quote(api, side, info, balance, currency, mult, min_stake):
     fee = float(first.get("commission") or 0) / trial      # commission per 1 of stake
     loss_per_stake = move * mult + fee
     risk = balance * RISK_PCT / 100
-    stake = int(risk / loss_per_stake * 100) / 100
+    fixed = float(os.environ.get("STAKE") or 0)        # optional fixed stake in account currency
+    stake = round(fixed, 2) if fixed > 0 else int(risk / loss_per_stake * 100) / 100
     if loss_per_stake >= 1 or stake < min_stake:
         log.info("Setup skipped: cannot size it (stake %.2f, minimum %.2f)", stake, min_stake)
         return None
