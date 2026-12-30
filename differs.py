@@ -21,7 +21,7 @@ STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
 TRADE_COOLDOWN = 60
-MIN_CONFIDENCE = Decimal("90")
+MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
 
