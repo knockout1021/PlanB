@@ -1,9 +1,10 @@
 """Demo-only Deriv Digit Differs runner.
 
-Every 60 seconds it samples recent Volatility 50 Index ticks, selects the
-most frequent recent final digit as the digit to differ from, and places one
-one-tick DIGITDIFF demo contract. It reads the real Deriv demo balance; there
-is no pretend balance and it never selects a real account.
+Scans Volatility 50 Index ticks on a 60-second cadence. It selects the most
+frequent recent final digit as the digit to differ from, but only buys when
+the empirical non-match rate is at least MIN_CONFIDENCE. At most one trade
+can be opened in each 60-second interval. It only connects to the demo
+account and reads the real Deriv demo balance.
 """
 import asyncio
 import logging
@@ -19,6 +20,7 @@ MARKET = os.environ.get("MARKET", "R_50")
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 INTERVAL = 60
+MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "82"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
 
@@ -48,14 +50,19 @@ async def scan(api):
     if len(prices) < 10:
         raise RuntimeError(f"Not enough recent ticks to scan {MARKET}")
     counts = Counter(final_digit(price) for price in prices)
-    # Most common recent final digit is the digit this contract will differ from.
     highest = max(counts.values())
     candidates = sorted(d for d, count in counts.items() if count == highest)
     digit = candidates[0]
+    total = len(prices)
+    # Empirical historical non-match percentage for the selected barrier.
+    confidence = (Decimal(total - counts[digit]) / Decimal(total)) * Decimal(100)
     summary = " ".join(f"{d}:{counts.get(d, 0)}" for d in range(10))
-    log.info("SCAN %s ticks=%d digit-counts=[%s] selected=DIFFERS %d",
-             MARKET, len(prices), summary, digit)
-    return digit
+    log.info(
+        "SCAN %s ticks=%d digit-counts=[%s] selected=DIFFERS %d "
+        "empirical_confidence=%.1f%% required=%.1f%%",
+        MARKET, total, summary, digit, confidence, MIN_CONFIDENCE,
+    )
+    return digit, confidence
 
 
 async def read_balance(api):
@@ -103,6 +110,8 @@ async def main():
         raise SystemExit("Safety stop: this runner is demo-only.")
     if STAKE <= 0:
         raise SystemExit("STAKE must be greater than zero.")
+    if not Decimal("0") <= MIN_CONFIDENCE <= Decimal("100"):
+        raise SystemExit("MIN_CONFIDENCE must be between 0 and 100.")
 
     wins = losses = trades = 0
     session_pl = Decimal("0")
@@ -113,42 +122,49 @@ async def main():
         try:
             async with websockets.connect(bot.socket_url()) as ws:
                 api = bot.Deriv(ws)
-                # Confirm the connected account is the demo account before each cycle.
+                # Confirm demo balance before scanning and again before buying.
                 before, currency = await read_balance(api)
                 if before < STAKE:
-                    log.warning("DEMO balance %s %s is below stake %s; waiting for funds.",
+                    log.warning("DEMO balance %s %s is below stake %s; skipping cycle.",
                                 before, currency, STAKE)
                 else:
-                    digit = await scan(api)
-                    # Check once more immediately before buying.
-                    before, currency = await read_balance(api)
-                    if before >= STAKE:
-                        contract_id, profit = await execute_trade(api, digit, currency)
-                        after, _ = await read_balance(api)
-                        trades += 1
-                        session_pl += profit
-                        if profit > 0:
-                            wins += 1
+                    digit, confidence = await scan(api)
+                    if confidence < MIN_CONFIDENCE:
+                        log.info("SKIP TRADE: empirical confidence %.1f%% is below %.1f%% threshold.",
+                                 confidence, MIN_CONFIDENCE)
+                    else:
+                        before, currency = await read_balance(api)
+                        if before >= STAKE:
+                            contract_id, profit = await execute_trade(api, digit, currency)
+                            after, _ = await read_balance(api)
+                            trades += 1
+                            session_pl += profit
+                            if profit > 0:
+                                wins += 1
+                            else:
+                                losses += 1
+                            win_rate = (wins / trades * 100) if trades else 0
+                            recent.append((contract_id, digit, profit, after))
+                            recent = recent[-10:]
+                            log.info(
+                                "SETTLED DEMO contract=%s profit=%+.2f %s balance_before=%s "
+                                "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
+                                contract_id, profit, currency, before, after, session_pl,
+                                trades, wins, losses, win_rate,
+                            )
+                            log.info("RECENT DEMO TRADES %s",
+                                     " | ".join(
+                                         f"{cid}:D{d}:{p:+.2f}:bal={bal}"
+                                         for cid, d, p, bal in recent
+                                     ))
                         else:
-                            losses += 1
-                        win_rate = (wins / trades * 100) if trades else 0
-                        recent.append((contract_id, digit, profit, after))
-                        recent = recent[-10:]
-                        log.info(
-                            "SETTLED DEMO contract=%s profit=%+.2f %s balance_before=%s "
-                            "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
-                            contract_id, profit, currency, before, after, session_pl,
-                            trades, wins, losses, win_rate,
-                        )
-                        log.info("RECENT DEMO TRADES %s",
-                                 " | ".join(
-                                     f"{cid}:D{d}:{p:+.2f}:bal={bal}"
-                                     for cid, d, p, bal in recent
-                                 ))
+                            log.warning("DEMO balance %s %s fell below stake %s; skipping buy.",
+                                        before, currency, STAKE)
         except Exception as exc:
             log.warning("Demo cycle failed: %s", exc)
 
-        # Start the next scan on a 60-second cadence; never overlap trades.
+        # Never start another scan/trade cycle less than 60 seconds later.
+        # This also prevents a fast retry if a trade or connection takes over a minute.
         elapsed = time.monotonic() - cycle_started
         await asyncio.sleep(max(1, INTERVAL - elapsed))
 
