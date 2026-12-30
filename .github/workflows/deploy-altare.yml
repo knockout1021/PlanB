@@ -97,19 +97,18 @@ jobs:
           ./venv/bin/python -m pip install --upgrade pip
           ./venv/bin/python -m pip install -r requirements.txt
 
-          # Stop the previous managed runner, if one exists.
+          # Stop the old supervisor first so it cannot respawn its child.
           if [ -s bot.pid ]; then
             OLD_PID="$(cat bot.pid)"
             if [[ "$OLD_PID" =~ ^[0-9]+$ ]] && kill -0 "$OLD_PID" 2>/dev/null; then
-              kill "$OLD_PID" || true
-              for _ in $(seq 1 5); do
-                kill -0 "$OLD_PID" 2>/dev/null || break
-                sleep 1
-              done
-              kill -9 "$OLD_PID" 2>/dev/null || true
+              kill "$OLD_PID" 2>/dev/null || true
             fi
           fi
-          pkill -f '[v]env/bin/python -u differs.py' 2>/dev/null || true
+          pkill -f '[b]ash /opt/planb/run-bot.sh' 2>/dev/null || true
+          # Match the full absolute script path; the previous pattern missed it.
+          pkill -f '[v]env/bin/python -u /opt/planb/differs.py' 2>/dev/null || true
+          sleep 2
+          pkill -9 -f '[v]env/bin/python -u /opt/planb/differs.py' 2>/dev/null || true
 
           # The supervisor restarts the bot after an unexpected Python exit.
           cat > run-bot.sh <<'RUNNER'
