@@ -9,10 +9,10 @@ import asyncio, json, logging, os, sys, time, urllib.request
 from pathlib import Path
 
 SYMBOL = "cryBTCUSD"
-FAST, SLOW, TFAST, TSLOW = 8, 21, 50, 200
+FAST, SLOW, TFAST, TSLOW = 12, 21, 20, 50
 RSI_N, BUY_RSI, SELL_RSI = 14, 55.0, 45.0
-ADX_N, MIN_ADX, ATR_N = 14, 20.0, 14
-ATR_STOP, REWARD, RISK_PCT = 2.5, 2.0, 0.5
+ADX_N, MIN_ADX, ATR_N = 14, 16.0, 14
+ATR_STOP, REWARD, RISK_PCT = 3.5, 3.0, 0.5
 API = "https://api.derivws.com/trading/v1/options/accounts"
 log = logging.getLogger("bot")
 MODE = "real" if "--real" in sys.argv else "demo"
