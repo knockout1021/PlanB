@@ -1,0 +1,5 @@
+cryBTCUSD wss://api.derivws.com/trading/v1/options/ws/public failed: You have reached the rate limit for ticks_history_expensive.
+cryBTCUSD wss://ws.derivws.com/websockets/v3?app_id=1089 failed: server rejected WebSocket connection: HTTP 530
+cryETHUSD wss://api.derivws.com/trading/v1/options/ws/public failed: You have reached the rate limit for ticks_history_expensive.
+cryETHUSD wss://ws.derivws.com/websockets/v3?app_id=1089 failed: server rejected WebSocket connection: HTTP 530
+Could not download Bitcoin history
