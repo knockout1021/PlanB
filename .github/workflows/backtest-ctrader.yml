@@ -1,8 +1,6 @@
 name: Backtest Trial3 on cTrader
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       symbol:
