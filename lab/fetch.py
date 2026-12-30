@@ -2,8 +2,7 @@
 import asyncio, json, sys, time
 import websockets
 
-URLS = ["wss://api.derivws.com/trading/v1/options/ws/public",
-        "wss://ws.derivws.com/websockets/v3?app_id=1089"]
+URLS = ["wss://api.derivws.com/trading/v1/options/ws/public"]
 DAYS = 540
 
 async def call(ws, msg):
@@ -14,9 +13,20 @@ async def fetch(url, symbol):
     rows, end, start = {}, int(time.time()) // 300 * 300 - 1, time.time() - DAYS * 86400
     async with websockets.connect(url, max_size=None) as ws:
         while end > start:
-            r = await call(ws, {"ticks_history": symbol, "style": "candles", "granularity": 300,
-                                "count": 5000, "end": str(end)})
+            msg = {"ticks_history": symbol, "style": "candles", "granularity": 300,
+                   "count": 5000, "end": str(end)}
+            for wait in (30, 60, 90, 120, 180, 240, None):     # back off when Deriv says slow down
+                r = await call(ws, msg)
+                if "error" not in r:
+                    break
+                if wait is None or "rate limit" not in r["error"].get("message", ""):
+                    break
+                print("rate limited, waiting", wait, "s")
+                await asyncio.sleep(wait)
             if "error" in r:
+                if len(rows) >= 20000:
+                    print("stopping early:", r["error"].get("message"))
+                    break
                 raise RuntimeError(r["error"].get("message"))
             c = r.get("candles") or []
             new = [x for x in c if int(x["epoch"]) not in rows]
@@ -25,7 +35,8 @@ async def fetch(url, symbol):
             for x in new:
                 rows[int(x["epoch"])] = [int(x["epoch"])] + [float(x[k]) for k in ("open", "high", "low", "close")]
             end = min(rows) - 1
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(6)
+            print(symbol, len(rows), "candles so far", flush=True)
     return [rows[k] for k in sorted(rows)]
 
 async def commission(url, symbol):
