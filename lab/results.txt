@@ -1,5 +1,179 @@
-cryBTCUSD wss://api.derivws.com/trading/v1/options/ws/public failed: You have reached the rate limit for ticks_history_expensive.
-cryBTCUSD wss://ws.derivws.com/websockets/v3?app_id=1089 failed: server rejected WebSocket connection: HTTP 530
-cryETHUSD wss://api.derivws.com/trading/v1/options/ws/public failed: You have reached the rate limit for ticks_history_expensive.
-cryETHUSD wss://ws.derivws.com/websockets/v3?app_id=1089 failed: server rejected WebSocket connection: HTTP 530
-Could not download Bitcoin history
+cryBTCUSD 2000 candles so far
+cryBTCUSD 4000 candles so far
+cryBTCUSD 5992 candles so far
+cryBTCUSD 7992 candles so far
+cryBTCUSD 9992 candles so far
+cryBTCUSD 11992 candles so far
+cryBTCUSD 13992 candles so far
+cryBTCUSD 15992 candles so far
+cryBTCUSD 17990 candles so far
+cryBTCUSD 19990 candles so far
+cryBTCUSD 21990 candles so far
+cryBTCUSD 23990 candles so far
+cryBTCUSD 25990 candles so far
+cryBTCUSD 27988 candles so far
+cryBTCUSD 29988 candles so far
+cryBTCUSD 31988 candles so far
+cryBTCUSD 33988 candles so far
+cryBTCUSD 35986 candles so far
+cryBTCUSD 37986 candles so far
+cryBTCUSD 39986 candles so far
+cryBTCUSD 41982 candles so far
+cryBTCUSD 43982 candles so far
+cryBTCUSD 45982 candles so far
+cryBTCUSD 47982 candles so far
+cryBTCUSD 49982 candles so far
+cryBTCUSD 51982 candles so far
+cryBTCUSD 53982 candles so far
+cryBTCUSD 55982 candles so far
+cryBTCUSD 57982 candles so far
+cryBTCUSD 59982 candles so far
+cryBTCUSD 61982 candles so far
+cryBTCUSD 63982 candles so far
+cryBTCUSD 65982 candles so far
+cryBTCUSD 67982 candles so far
+cryBTCUSD 69982 candles so far
+cryBTCUSD 71982 candles so far
+cryBTCUSD 73982 candles so far
+cryBTCUSD 75982 candles so far
+cryBTCUSD 77982 candles so far
+cryBTCUSD 79982 candles so far
+cryBTCUSD 81982 candles so far
+cryBTCUSD 83982 candles so far
+cryBTCUSD 85982 candles so far
+cryBTCUSD 87962 candles so far
+cryBTCUSD 89962 candles so far
+cryBTCUSD 91962 candles so far
+cryBTCUSD 93962 candles so far
+cryBTCUSD 95962 candles so far
+cryBTCUSD 97962 candles so far
+cryBTCUSD 99962 candles so far
+cryBTCUSD 101962 candles so far
+cryBTCUSD 103962 candles so far
+cryBTCUSD 105081 candles so far
+cryBTCUSD 105083 candles so far
+cryBTCUSD 105083 candles, fee 0.000308
+cryETHUSD 2000 candles so far
+cryETHUSD 4000 candles so far
+cryETHUSD 5992 candles so far
+cryETHUSD 7992 candles so far
+cryETHUSD 9992 candles so far
+cryETHUSD 11992 candles so far
+cryETHUSD 13992 candles so far
+cryETHUSD 15992 candles so far
+cryETHUSD 17990 candles so far
+cryETHUSD 19990 candles so far
+cryETHUSD 21990 candles so far
+cryETHUSD 23990 candles so far
+cryETHUSD 25990 candles so far
+cryETHUSD 27988 candles so far
+cryETHUSD 29988 candles so far
+cryETHUSD 31988 candles so far
+cryETHUSD 33988 candles so far
+cryETHUSD 35986 candles so far
+cryETHUSD 37986 candles so far
+cryETHUSD 39986 candles so far
+cryETHUSD 41982 candles so far
+cryETHUSD 43982 candles so far
+cryETHUSD 45982 candles so far
+cryETHUSD 47982 candles so far
+cryETHUSD 49982 candles so far
+cryETHUSD 51982 candles so far
+cryETHUSD 53982 candles so far
+cryETHUSD 55982 candles so far
+cryETHUSD 57982 candles so far
+cryETHUSD 59982 candles so far
+cryETHUSD 61982 candles so far
+cryETHUSD 63982 candles so far
+cryETHUSD 65982 candles so far
+cryETHUSD 67982 candles so far
+cryETHUSD 69982 candles so far
+cryETHUSD 71982 candles so far
+cryETHUSD 73982 candles so far
+cryETHUSD 75982 candles so far
+cryETHUSD 77982 candles so far
+cryETHUSD 79982 candles so far
+cryETHUSD 81982 candles so far
+cryETHUSD 83982 candles so far
+cryETHUSD 85982 candles so far
+cryETHUSD 87962 candles so far
+cryETHUSD 89962 candles so far
+cryETHUSD 91962 candles so far
+cryETHUSD 93962 candles so far
+cryETHUSD 95962 candles so far
+cryETHUSD 97962 candles so far
+cryETHUSD 99962 candles so far
+cryETHUSD 101962 candles so far
+cryETHUSD 103962 candles so far
+cryETHUSD 105081 candles so far
+cryETHUSD 105083 candles so far
+cryETHUSD 105083 candles, fee 0.0006360000000000001
+BTC 2025-12-30 to 2026-12-30; choose before 2026-08-30, judge after it
+commission=0.00031 of notional (quoted by Deriv), slippage=0.0001
+combinations tried=2997; profitable in BOTH halves of the older data=69
+
+YOUR EA (running now): M5 cross fast=8 slow=21 trend=(50, 200) adx=20 rsi=55 stop=2.5xATR target=2.0R
+  older     trades=560   win=36.6%  avg=-0.041R  total=  -23.1R  pf=0.94  maxDD=48.5R
+  recent    trades=288   win=35.4%  avg=-0.074R  total=  -21.3R  pf=0.89  maxDD=41.0R
+
+#1 M15 breakout window=48 trend=(50, 200) adx=0 stop=2.5xATR target=3.0R score=1.93
+  older     trades=158   win=34.2%  avg=+0.276R  total=  +43.6R  pf=1.41  maxDD=13.8R
+  recent    trades=96    win=21.9%  avg=-0.197R  total=  -18.9R  pf=0.75  maxDD=24.1R
+  2x cost   trades=96    win=21.9%  avg=-0.242R  total=  -23.2R  pf=0.70  maxDD=27.8R
+  ETH all   trades=166   win=29.5%  avg=+0.055R  total=   +9.1R  pf=1.08  maxDD=15.9R
+
+#2 M15 breakout window=48 trend=(50, 200) adx=20 stop=2.5xATR target=3.0R score=1.91
+  older     trades=152   win=34.2%  avg=+0.278R  total=  +42.3R  pf=1.41  maxDD=14.6R
+  recent    trades=91    win=23.1%  avg=-0.151R  total=  -13.7R  pf=0.81  maxDD=20.6R
+  2x cost   trades=91    win=23.1%  avg=-0.197R  total=  -18.0R  pf=0.75  maxDD=24.0R
+  ETH all   trades=158   win=29.7%  avg=+0.063R  total=  +10.0R  pf=1.09  maxDD=16.2R
+
+#3 M5 pullback ema=50 trend=(20, 50) adx=25 stop=3.5xATR target=3.0R score=1.87
+  older     trades=313   win=32.6%  avg=+0.183R  total=  +57.4R  pf=1.27  maxDD=23.3R
+  recent    trades=151   win=27.2%  avg=-0.019R  total=   -2.8R  pf=0.97  maxDD=13.6R
+  2x cost   trades=151   win=27.2%  avg=-0.082R  total=  -12.4R  pf=0.89  maxDD=18.0R
+  ETH all   trades=478   win=26.6%  avg=-0.080R  total=  -38.3R  pf=0.89  maxDD=61.5R
+
+#4 M5 pullback ema=50 trend=(20, 50) adx=16 stop=3.5xATR target=3.0R score=1.68
+  older     trades=452   win=31.2%  avg=+0.136R  total=  +61.5R  pf=1.19  maxDD=15.5R
+  recent    trades=209   win=27.8%  avg=+0.013R  total=   +2.7R  pf=1.02  maxDD=21.9R
+  2x cost   trades=209   win=27.8%  avg=-0.048R  total=  -10.0R  pf=0.94  maxDD=27.0R
+  ETH all   trades=647   win=25.7%  avg=-0.106R  total=  -68.4R  pf=0.86  maxDD=81.3R
+
+#5 M5 cross fast=12 slow=21 trend=(20, 50) adx=16 rsi=55 stop=3.5xATR target=3.0R score=1.54
+  older     trades=416   win=31.2%  avg=+0.129R  total=  +53.7R  pf=1.18  maxDD=26.7R
+  recent    trades=182   win=29.7%  avg=+0.071R  total=  +12.9R  pf=1.10  maxDD=15.4R
+  2x cost   trades=182   win=29.7%  avg=+0.003R  total=   +0.6R  pf=1.00  maxDD=19.3R
+  ETH all   trades=626   win=27.6%  avg=-0.044R  total=  -27.5R  pf=0.94  maxDD=77.4R
+
+#6 M5 cross fast=8 slow=34 trend=(20, 50) adx=25 rsi=55 stop=3.5xATR target=3.0R score=1.51
+  older     trades=253   win=32.4%  avg=+0.163R  total=  +41.3R  pf=1.24  maxDD=19.0R
+  recent    trades=112   win=28.6%  avg=+0.012R  total=   +1.4R  pf=1.02  maxDD=19.3R
+  2x cost   trades=112   win=28.6%  avg=-0.065R  total=   -7.3R  pf=0.91  maxDD=24.4R
+  ETH all   trades=325   win=29.5%  avg=+0.021R  total=   +6.9R  pf=1.03  maxDD=30.2R
+
+#7 M15 breakout window=48 trend=(50, 200) adx=25 stop=2.5xATR target=3.0R score=1.36
+  older     trades=136   win=32.4%  avg=+0.207R  total=  +28.1R  pf=1.30  maxDD=13.7R
+  recent    trades=84    win=20.2%  avg=-0.260R  total=  -21.9R  pf=0.68  maxDD=26.6R
+  2x cost   trades=84    win=20.2%  avg=-0.303R  total=  -25.4R  pf=0.63  maxDD=29.8R
+  ETH all   trades=133   win=30.8%  avg=+0.102R  total=  +13.6R  pf=1.15  maxDD=15.9R
+
+#8 M15 breakout window=96 trend=(50, 200) adx=0 stop=2.5xATR target=3.0R score=1.31
+  older     trades=107   win=32.7%  avg=+0.225R  total=  +24.1R  pf=1.33  maxDD=12.1R
+  recent    trades=62    win=22.6%  avg=-0.162R  total=  -10.1R  pf=0.79  maxDD=19.5R
+  2x cost   trades=62    win=22.6%  avg=-0.204R  total=  -12.7R  pf=0.74  maxDD=20.9R
+  ETH all   trades=97    win=34.0%  avg=+0.224R  total=  +21.8R  pf=1.34  maxDD=13.5R
+
+#9 M15 breakout window=96 trend=(50, 200) adx=20 stop=2.5xATR target=3.0R score=1.25
+  older     trades=108   win=32.4%  avg=+0.214R  total=  +23.1R  pf=1.31  maxDD=14.0R
+  recent    trades=60    win=23.3%  avg=-0.133R  total=   -8.0R  pf=0.83  maxDD=17.5R
+  2x cost   trades=60    win=23.3%  avg=-0.176R  total=  -10.6R  pf=0.77  maxDD=18.9R
+  ETH all   trades=94    win=34.0%  avg=+0.229R  total=  +21.5R  pf=1.34  maxDD=13.2R
+
+#10 M15 breakout window=48 trend=(20, 50) adx=0 stop=3.5xATR target=1.2R score=1.24
+  older     trades=153   win=53.6%  avg=+0.105R  total=  +16.0R  pf=1.22  maxDD=5.1R
+  recent    trades=77    win=44.2%  avg=-0.092R  total=   -7.1R  pf=0.84  maxDD=11.0R
+  2x cost   trades=77    win=44.2%  avg=-0.133R  total=  -10.3R  pf=0.76  maxDD=13.3R
+  ETH all   trades=121   win=48.8%  avg=-0.027R  total=   -3.2R  pf=0.95  maxDD=16.2R
+
+Of the 50 best on older data, 7 also made money on recent data.
