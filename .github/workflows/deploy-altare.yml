@@ -24,32 +24,30 @@ jobs:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
           ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
           ALTARE_USER: ${{ secrets.ALTARE_USER }}
-          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
+          ALTARE_PASSWORD: ${{ secrets.ALTARE_PASSWORD }}
           DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
           DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
         run: |
           set -euo pipefail
-          for name in ALTARE_HOST ALTARE_PORT ALTARE_USER ALTARE_SSH_KEY DERIV_TOKEN DERIV_APP_ID; do
+          for name in ALTARE_HOST ALTARE_PORT ALTARE_USER ALTARE_PASSWORD DERIV_TOKEN DERIV_APP_ID; do
             if [ -z "${!name}" ]; then
               echo "::error::Missing repository secret: $name"
               exit 1
             fi
           done
 
-      - name: Prepare SSH and deployment files
+      - name: Prepare password-based SSH and deployment files
         shell: bash
         env:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
           ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
-          ALTARE_USER: ${{ secrets.ALTARE_USER }}
-          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
           DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
           DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
         run: |
           set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y sshpass
           mkdir -p "$HOME/.ssh"
-          printf '%s\n' "$ALTARE_SSH_KEY" > "$HOME/.ssh/altare_key"
-          chmod 600 "$HOME/.ssh/altare_key"
           ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
           chmod 600 "$HOME/.ssh/known_hosts"
           mkdir -p deploy
@@ -62,22 +60,27 @@ jobs:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
           ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
           ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_PASSWORD: ${{ secrets.ALTARE_PASSWORD }}
         run: |
           set -euo pipefail
-          SSH=(ssh -i "$HOME/.ssh/altare_key" -p "$ALTARE_PORT" -o BatchMode=yes)
-          SCP=(scp -i "$HOME/.ssh/altare_key" -P "$ALTARE_PORT" -o BatchMode=yes)
+          export SSHPASS="$ALTARE_PASSWORD"
+          SSH=(sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes)
+          SCP=(sshpass -e scp -P "$ALTARE_PORT" -o StrictHostKeyChecking=yes)
           "${SSH[@]}" "$ALTARE_USER@$ALTARE_HOST" 'mkdir -p /opt/planb'
           "${SCP[@]}" deploy/bot.py deploy/differs.py deploy/requirements.txt deploy/deriv.env "$ALTARE_USER@$ALTARE_HOST:/opt/planb/"
+          unset SSHPASS
 
       - name: Install dependencies and configure persistent demo service
         env:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
           ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
           ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_PASSWORD: ${{ secrets.ALTARE_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
-          ssh -i "$HOME/.ssh/altare_key" -p "$ALTARE_PORT" -o BatchMode=yes "$ALTARE_USER@$ALTARE_HOST" 'bash -s' <<'REMOTE'
+          export SSHPASS="$ALTARE_PASSWORD"
+          sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes "$ALTARE_USER@$ALTARE_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
           if command -v apt-get >/dev/null 2>&1; then
             apt-get update
@@ -116,7 +119,8 @@ jobs:
           systemctl restart planb-deriv.service
           systemctl --no-pager --full status planb-deriv.service
           REMOTE
+          unset SSHPASS
 
       - name: Remove temporary deployment secrets
         if: always()
-        run: rm -rf deploy "$HOME/.ssh/altare_key"
+        run: rm -rf deploy
