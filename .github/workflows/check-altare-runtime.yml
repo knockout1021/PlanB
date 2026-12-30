@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - .github/workflows/check-altare-runtime.yml
+      - differs.py
 
 permissions:
   contents: read
