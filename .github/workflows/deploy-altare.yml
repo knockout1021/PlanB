@@ -57,7 +57,7 @@ jobs:
           chmod 600 "$HOME/.ssh/known_hosts"
           mkdir -p deploy
           cp bot.py differs.py requirements.txt deploy/
-          printf 'DERIV_TOKEN=%s\nDERIV_APP_ID=%s\nMARKETS=R_10,R_25,R_50,R_75,R_100\nSTAKE=0.35\nMIN_CONFIDENCE=85\n' "$DERIV_TOKEN" "$DERIV_APP_ID" > deploy/deriv.env
+          printf 'DERIV_TOKEN=%s\nDERIV_APP_ID=%s\nMARKETS=R_75\nSTAKE=0.35\nMIN_CONFIDENCE=85\n' "$DERIV_TOKEN" "$DERIV_APP_ID" > deploy/deriv.env
           chmod 600 deploy/deriv.env
 
       - name: Copy bot to Altare
