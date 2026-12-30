@@ -19,7 +19,7 @@ import bot
 MARKET = os.environ.get("MARKET", "R_50")
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
-SCAN_INTERVAL = max(2, int(os.environ.get("SCAN_INTERVAL", "5")))
+SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
 TRADE_COOLDOWN = 60
 MIN_CONFIDENCE = Decimal("87")
 SETTLE_TIMEOUT = 35
@@ -41,6 +41,7 @@ def final_digit(value):
 
 
 async def scan(api):
+    """Run a small competition of rolling-window candidates from one tick snapshot."""
     result = await api.call({
         "ticks_history": MARKET,
         "count": SCAN_TICKS,
@@ -48,20 +49,36 @@ async def scan(api):
         "style": "ticks",
     })
     prices = result.get("history", {}).get("prices", [])
-    if len(prices) < 10:
+    if len(prices) < 30:
         raise RuntimeError(f"Not enough recent ticks to scan {MARKET}")
-    counts = Counter(final_digit(price) for price in prices)
-    highest = max(counts.values())
-    candidates = sorted(d for d, count in counts.items() if count == highest)
-    digit = candidates[0]
-    total = len(prices)
-    # Historical non-match frequency in the scanned sample, not a forecast.
-    confidence = (Decimal(total - counts[digit]) / Decimal(total)) * Decimal(100)
-    summary = " ".join(f"{d}:{counts.get(d, 0)}" for d in range(10))
+
+    # Each window is a competing candidate strategy. The largest window is
+    # capped by the available snapshot; each candidate chooses its most common
+    # final digit and scores the historical non-match frequency.
+    windows = sorted({n for n in (30, 50, 75, 100, 150, 200)
+                      if n <= len(prices)})
+    candidates = []
+    for window in windows:
+        sample = prices[-window:]
+        counts = Counter(final_digit(price) for price in sample)
+        highest = max(counts.values())
+        digit = min(d for d, count in counts.items() if count == highest)
+        confidence = (Decimal(window - counts[digit]) / Decimal(window)) * Decimal(100)
+        candidates.append((confidence, window, digit, counts[digit]))
+
+    # Highest empirical score wins; ties prefer the larger sample to reduce
+    # sensitivity to a tiny window. This is a ranking heuristic, not a forecast.
+    confidence, window, digit, matching_count = max(
+        candidates, key=lambda item: (item[0], item[1])
+    )
+    board = " | ".join(
+        f"{size}t:D{candidate_digit}={score:.1f}%"
+        for score, size, candidate_digit, _ in candidates
+    )
     log.info(
-        "SCAN %s ticks=%d digit-counts=[%s] selected=DIFFERS %d "
-        "empirical_confidence=%.1f%% required=%.1f%%",
-        MARKET, total, summary, digit, confidence, MIN_CONFIDENCE,
+        "SIGNAL COMPETITION market=%s candidates=%d [%s] WINNER=D%d "
+        "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
+        MARKET, len(candidates), board, digit, window, confidence, MIN_CONFIDENCE,
     )
     return digit, confidence
 
