@@ -84,9 +84,8 @@ jobs:
           done
           echo
           echo "=== ENVIRONMENT TYPE (SAFE FILTER) ==="
-          for v in container KUBERNETES_SERVICE_HOST PWD HOME SHELL; do
-            eval 'val=${' "$v" ':-}'
-            [ -n "$val" ] && printf '%s=%s\n' "$v" "$val"
-          done
+          printf 'HOME=%s\nPWD=%s\nSHELL=%s\n' "$HOME" "$PWD" "$SHELL"
+          [ -n "${container:-}" ] && printf 'container=%s\n' "$container"
+          [ -n "${KUBERNETES_SERVICE_HOST:-}" ] && echo "Kubernetes environment: yes"
           REMOTE
           unset SSHPASS ALTARE_PASSWORD
