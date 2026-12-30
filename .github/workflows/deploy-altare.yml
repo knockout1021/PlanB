@@ -1,0 +1,122 @@
+name: Configure and deploy Deriv bot to Altare
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: altare-deriv-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out PlanB
+        uses: actions/checkout@v4
+
+      - name: Validate deployment secrets
+        shell: bash
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
+          DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
+        run: |
+          set -euo pipefail
+          for name in ALTARE_HOST ALTARE_PORT ALTARE_USER ALTARE_SSH_KEY DERIV_TOKEN DERIV_APP_ID; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing repository secret: $name"
+              exit 1
+            fi
+          done
+
+      - name: Prepare SSH and deployment files
+        shell: bash
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          ALTARE_SSH_KEY: ${{ secrets.ALTARE_SSH_KEY }}
+          DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$ALTARE_SSH_KEY" > "$HOME/.ssh/altare_key"
+          chmod 600 "$HOME/.ssh/altare_key"
+          ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          chmod 600 "$HOME/.ssh/known_hosts"
+          mkdir -p deploy
+          cp bot.py differs.py requirements.txt deploy/
+          printf 'DERIV_TOKEN=%s\nDERIV_APP_ID=%s\nMARKETS=R_10,R_25,R_50,R_75,R_100\nSTAKE=0.35\n' "$DERIV_TOKEN" "$DERIV_APP_ID" > deploy/deriv.env
+          chmod 600 deploy/deriv.env
+
+      - name: Copy bot to Altare
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+        run: |
+          set -euo pipefail
+          SSH=(ssh -i "$HOME/.ssh/altare_key" -p "$ALTARE_PORT" -o BatchMode=yes)
+          SCP=(scp -i "$HOME/.ssh/altare_key" -P "$ALTARE_PORT" -o BatchMode=yes)
+          "${SSH[@]}" "$ALTARE_USER@$ALTARE_HOST" 'mkdir -p /opt/planb'
+          "${SCP[@]}" deploy/bot.py deploy/differs.py deploy/requirements.txt deploy/deriv.env "$ALTARE_USER@$ALTARE_HOST:/opt/planb/"
+
+      - name: Install dependencies and configure persistent demo service
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh -i "$HOME/.ssh/altare_key" -p "$ALTARE_PORT" -o BatchMode=yes "$ALTARE_USER@$ALTARE_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          if command -v apt-get >/dev/null 2>&1; then
+            apt-get update
+            apt-get install -y python3 python3-venv python3-pip
+          elif command -v dnf >/dev/null 2>&1; then
+            dnf install -y python3 python3-pip
+          else
+            echo "Unsupported package manager; install Python 3 and venv support first."
+            exit 1
+          fi
+          cd /opt/planb
+          chmod 600 deriv.env
+          python3 -m venv venv
+          ./venv/bin/pip install --upgrade pip
+          ./venv/bin/pip install -r requirements.txt
+          cat > /etc/systemd/system/planb-deriv.service <<'UNIT'
+          [Unit]
+          Description=PlanB Deriv demo trading bot
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=simple
+          WorkingDirectory=/opt/planb
+          EnvironmentFile=/opt/planb/deriv.env
+          ExecStart=/opt/planb/venv/bin/python /opt/planb/differs.py
+          Restart=always
+          RestartSec=10
+          User=root
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          systemctl daemon-reload
+          systemctl enable planb-deriv.service
+          systemctl restart planb-deriv.service
+          systemctl --no-pager --full status planb-deriv.service
+          REMOTE
+
+      - name: Remove temporary deployment secrets
+        if: always()
+        run: rm -rf deploy "$HOME/.ssh/altare_key"
