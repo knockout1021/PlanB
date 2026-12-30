@@ -111,6 +111,10 @@ async def candles(api, seconds, now):
 
 
 # ---------- trading ----------
+def markets():
+    """Markets to trade, e.g. SYMBOLS=cryBTCUSD,cryETHUSD. One open trade each."""
+    return [x.strip() for x in (os.environ.get("SYMBOLS") or SYMBOL).split(",") if x.strip()]
+
 async def contract_terms(api):
     r = await api.call({"contracts_for": SYMBOL})
     for c in r["contracts_for"]["available"]:
@@ -147,7 +151,7 @@ async def lost_today(api, now):
     day = now - now % 86400
     return -sum(float(t["sell_price"]) - float(t["buy_price"])
                 for t in r["profit_table"].get("transactions", [])
-                if int(t["sell_time"]) >= day and t.get("underlying_symbol") == SYMBOL)
+                if int(t["sell_time"]) >= day and t.get("underlying_symbol") in markets())
 
 async def step(api, state, mult, min_stake):
     now = int((await api.call({"time": 1}))["time"])
@@ -157,13 +161,16 @@ async def step(api, state, mult, min_stake):
     first_run = "bar" not in state
     m5, m15 = await candles(api, 300, now), await candles(api, 900, now)
     if len(m5) < 300 or len(m15) < TSLOW + 5:
-        log.info("Not enough candles yet")
+        log.info("%s: not enough candles yet", SYMBOL)
+        state["bar"] = bar
         return
     if int(m5[-1]["epoch"]) // 300 != bar - 1:
+        if now % 300 > 60:                      # market closed or quiet: wait for the next candle
+            state["bar"] = bar
         return                                  # newest closed candle not published yet
     state["bar"] = bar
     side, info = signal(m5, m15)
-    log.info("price=%.2f trend=%s rsi=%.1f adx=%.1f signal=%s",
+    log.info("%s price=%.7g trend=%s rsi=%.1f adx=%.1f signal=%s", SYMBOL,
              info["price"], info["trend"], info["rsi"], info["adx"], side or "none")
     if first_run or not side:                   # like the EA: wait for a fresh candle
         return
@@ -179,8 +186,8 @@ async def step(api, state, mult, min_stake):
         return
     pid, stake, stop, target = q
     bought = (await api.call({"buy": pid, "price": stake}))["buy"]
-    log.info("OPENED " + MODE.upper() + " %s stake=%.2f stop=-%.2f target=+%.2f id=%s",
-             side, stake, stop, target, bought["contract_id"])
+    log.info("OPENED " + MODE.upper() + " %s %s stake=%.2f stop=-%.2f target=+%.2f id=%s",
+             SYMBOL, side, stake, stop, target, bought["contract_id"])
 
 async def check(api):
     mult, min_stake = await contract_terms(api)
@@ -196,19 +203,32 @@ async def check(api):
     print("CHECK OK")
 
 async def main():
+    global SYMBOL
     import websockets
     checking = "--check" in sys.argv
-    state = {}
+    states = {}
     while True:
         try:
             async with websockets.connect(socket_url()) as ws:
                 api = Deriv(ws)
                 if checking:
+                    SYMBOL = markets()[0]
                     return await check(api)
-                mult, min_stake = await contract_terms(api)
-                log.info("Connected to %s. %s x%s", MODE.upper(), SYMBOL, mult)
+                terms = {}
+                for SYMBOL in markets():
+                    try:
+                        terms[SYMBOL] = await contract_terms(api)
+                        log.info("Connected to %s. %s x%s", MODE.upper(), SYMBOL, terms[SYMBOL][0])
+                    except (RuntimeError, SystemExit) as e:
+                        log.warning("%s skipped: %s", SYMBOL, e)
+                if not terms:
+                    raise RuntimeError("no tradable market")
                 while True:
-                    await step(api, state, mult, min_stake)
+                    for SYMBOL, (mult, min_stake) in terms.items():
+                        try:
+                            await step(api, states.setdefault(SYMBOL, {}), mult, min_stake)
+                        except RuntimeError as e:      # Deriv refused: keep the other markets going
+                            log.warning("%s: %s", SYMBOL, e)
                     await asyncio.sleep(5)
         except Exception as e:
             if checking:
