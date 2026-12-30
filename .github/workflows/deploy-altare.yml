@@ -70,7 +70,7 @@ jobs:
           "${SCP[@]}" deploy/bot.py deploy/differs.py deploy/requirements.txt deploy/deriv.env "$ALTARE_USER@$ALTARE_HOST:/opt/planb/"
           unset SSHPASS
 
-      - name: Install dependencies and configure persistent demo service
+      - name: Install and launch persistent demo bot without systemd
         env:
           ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
           ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
@@ -82,44 +82,64 @@ jobs:
           export SSHPASS="$ALTARE_PASSWORD"
           sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes "$ALTARE_USER@$ALTARE_HOST" 'bash -s' <<'REMOTE'
           set -euo pipefail
-          if command -v apt-get >/dev/null 2>&1; then
-            apt-get update
-            apt-get install -y python3 python3-venv python3-pip
-          elif command -v dnf >/dev/null 2>&1; then
-            dnf install -y python3 python3-pip
-          else
-            echo "Unsupported package manager; install Python 3 and venv support first."
-            exit 1
-          fi
           cd /opt/planb
           chmod 600 deriv.env
+          if ! command -v python3 >/dev/null 2>&1; then
+            echo "::error::Python 3 is missing on Altare."
+            exit 1
+          fi
           python3 -m venv venv
-          ./venv/bin/pip install --upgrade pip
-          ./venv/bin/pip install -r requirements.txt
-          cat > /etc/systemd/system/planb-deriv.service <<'UNIT'
-          [Unit]
-          Description=PlanB Deriv demo trading bot
-          After=network-online.target
-          Wants=network-online.target
+          ./venv/bin/python -m pip install --upgrade pip
+          ./venv/bin/python -m pip install -r requirements.txt
 
-          [Service]
-          Type=simple
-          WorkingDirectory=/opt/planb
-          EnvironmentFile=/opt/planb/deriv.env
-          ExecStart=/opt/planb/venv/bin/python /opt/planb/differs.py
-          Restart=always
-          RestartSec=10
-          User=root
+          # Stop the previous managed runner, if one exists.
+          if [ -s bot.pid ]; then
+            OLD_PID="$(cat bot.pid)"
+            if [[ "$OLD_PID" =~ ^[0-9]+$ ]] && kill -0 "$OLD_PID" 2>/dev/null; then
+              kill "$OLD_PID" || true
+              for _ in $(seq 1 5); do
+                kill -0 "$OLD_PID" 2>/dev/null || break
+                sleep 1
+              done
+              kill -9 "$OLD_PID" 2>/dev/null || true
+            fi
+          fi
+          pkill -f '[v]env/bin/python -u differs.py' 2>/dev/null || true
 
-          [Install]
-          WantedBy=multi-user.target
-          UNIT
-          systemctl daemon-reload
-          systemctl enable planb-deriv.service
-          systemctl restart planb-deriv.service
-          systemctl --no-pager --full status planb-deriv.service
+          # The supervisor restarts the bot after an unexpected Python exit.
+          cat > run-bot.sh <<'RUNNER'
+          #!/usr/bin/env bash
+          set -u
+          cd /opt/planb
+          while true; do
+            set -a
+            . /opt/planb/deriv.env
+            set +a
+            echo "$(date -Is) supervisor: starting demo Digit Differs bot"
+            /opt/planb/venv/bin/python -u /opt/planb/differs.py >> /opt/planb/bot.log 2>&1
+            rc=$?
+            echo "$(date -Is) supervisor: bot exited with code $rc; restarting in 5 seconds" >> /opt/planb/bot.log
+            sleep 5
+          done
+          RUNNER
+          chmod 700 run-bot.sh
+
+          # Start detached from SSH. Altare sandboxes keep nohup processes alive after logout.
+          nohup setsid /bin/bash /opt/planb/run-bot.sh </dev/null >> /opt/planb/supervisor.log 2>&1 &
+          echo $! > bot.pid
+          sleep 8
+          PID="$(cat bot.pid)"
+          if ! kill -0 "$PID" 2>/dev/null; then
+            echo "::error::Detached supervisor did not stay alive."
+            tail -60 supervisor.log bot.log 2>/dev/null || true
+            exit 1
+          fi
+          echo "Detached supervisor is alive (PID $PID)."
+          ps -p "$PID" -o pid=,ppid=,stat=,etime=,comm=
+          echo "=== BOT LOG (last 35 lines) ==="
+          tail -35 bot.log 2>/dev/null || true
           REMOTE
-          unset SSHPASS
+          unset SSHPASS ALTARE_PASSWORD
 
       - name: Remove temporary deployment secrets
         if: always()
