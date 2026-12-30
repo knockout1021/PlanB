@@ -66,7 +66,10 @@ jobs:
           fi
           echo
           echo "=== BOT PROCESS ==="
-          pgrep -af 'venv/bin/python.*differs.py' || true
+          BOT_PIDS="$(pgrep -f '[v]env/bin/python -u /opt/planb/differs.py' || true)"
+          printf '%s\n' "$BOT_PIDS"
+          BOT_COUNT="$(printf '%s\n' "$BOT_PIDS" | awk 'NF {n++} END {print n+0}')"
+          echo "Bot process count: $BOT_COUNT"
           echo
           echo "=== RECENT BOT OUTPUT ==="
           tail -45 bot.log 2>/dev/null || true
@@ -77,7 +80,16 @@ jobs:
             echo "::error::Detached supervisor is not alive."
             exit 1
           fi
-          if ! pgrep -f '[v]env/bin/python.*differs.py' >/dev/null 2>&1; then
+          BOT_COUNT="$(pgrep -f '[v]env/bin/python -u /opt/planb/differs.py' | wc -l)"
+          if [ "$BOT_COUNT" -ne 1 ]; then
+            echo "::error::Expected exactly one bot process, found $BOT_COUNT."
+            exit 1
+          fi
+          if ! grep -q 'required=83.0%' bot.log 2>/dev/null; then
+            echo "::error::No log entry confirms the 83 percent threshold."
+            exit 1
+          fi
+          if ! pgrep -f '[v]env/bin/python -u /opt/planb/differs.py' >/dev/null 2>&1; then
             echo "::error::Supervisor is alive but the Python bot is not currently running; inspect bot.log for its restart reason."
             exit 1
           fi
