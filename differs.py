@@ -1,9 +1,9 @@
 """Demo-only Deriv Digit Differs runner.
 
-Scans Volatility 50 Index ticks on a 60-second cadence. It selects the most
+Scans Volatility 50 Index ticks every few seconds. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
 the empirical non-match rate is at least MIN_CONFIDENCE. A 60-second cooldown
-after each completed trade prevents more than one trade in any minute. It
+after each completed trade prevents more than one trade per cooldown. It
 only connects to the demo account and reads the real Deriv demo balance.
 """
 import asyncio
@@ -19,7 +19,8 @@ import bot
 MARKET = os.environ.get("MARKET", "R_50")
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
-INTERVAL = 60
+SCAN_INTERVAL = max(2, int(os.environ.get("SCAN_INTERVAL", "5")))
+TRADE_COOLDOWN = 60
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "90"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
@@ -136,9 +137,9 @@ async def main():
                         # Defensive cooldown: never buy within 60 seconds of the
                         # previous completed trade, even if a cycle ran late.
                         since_last = time.monotonic() - last_trade_completed
-                        if last_trade_completed and since_last < INTERVAL:
+                        if last_trade_completed and since_last < TRADE_COOLDOWN:
                             log.info("SKIP TRADE: 60-second trade cooldown has %.1fs remaining.",
-                                     INTERVAL - since_last)
+                                     TRADE_COOLDOWN - since_last)
                         else:
                             before, currency = await read_balance(api)
                             if before >= STAKE:
@@ -172,10 +173,7 @@ async def main():
             log.warning("Demo cycle failed: %s", exc)
 
         elapsed = time.monotonic() - cycle_started
-        cycle_wait = max(1, INTERVAL - elapsed)
-        trade_wait = (max(1, INTERVAL - (time.monotonic() - last_trade_completed))
-                      if last_trade_completed else 1)
-        await asyncio.sleep(max(cycle_wait, trade_wait))
+        await asyncio.sleep(max(1, SCAN_INTERVAL - elapsed))
 
 
 if __name__ == "__main__":
