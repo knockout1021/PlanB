@@ -20,7 +20,7 @@ MARKET = os.environ.get("MARKET", "R_50")
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 INTERVAL = 60
-MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "82"))
+MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "90"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
 
