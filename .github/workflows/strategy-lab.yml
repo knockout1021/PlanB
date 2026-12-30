@@ -2,6 +2,7 @@ name: Strategy lab
 on:
   push:
     branches: [backtest-lab]
+    paths: [lab/fetch.py, lab/backtest.py]
   workflow_dispatch:
 permissions:
   contents: write
