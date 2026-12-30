@@ -2,9 +2,9 @@
 
 Scans Volatility 50 Index ticks on a 60-second cadence. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. At most one trade
-can be opened in each 60-second interval. It only connects to the demo
-account and reads the real Deriv demo balance.
+the empirical non-match rate is at least MIN_CONFIDENCE. A 60-second cooldown
+after each completed trade prevents more than one trade in any minute. It
+only connects to the demo account and reads the real Deriv demo balance.
 """
 import asyncio
 import logging
@@ -54,7 +54,7 @@ async def scan(api):
     candidates = sorted(d for d, count in counts.items() if count == highest)
     digit = candidates[0]
     total = len(prices)
-    # Empirical historical non-match percentage for the selected barrier.
+    # Historical non-match frequency in the scanned sample, not a forecast.
     confidence = (Decimal(total - counts[digit]) / Decimal(total)) * Decimal(100)
     summary = " ".join(f"{d}:{counts.get(d, 0)}" for d in range(10))
     log.info(
@@ -116,13 +116,13 @@ async def main():
     wins = losses = trades = 0
     session_pl = Decimal("0")
     recent = []
+    last_trade_completed = 0.0
 
     while True:
         cycle_started = time.monotonic()
         try:
             async with websockets.connect(bot.socket_url()) as ws:
                 api = bot.Deriv(ws)
-                # Confirm demo balance before scanning and again before buying.
                 before, currency = await read_balance(api)
                 if before < STAKE:
                     log.warning("DEMO balance %s %s is below stake %s; skipping cycle.",
@@ -133,40 +133,49 @@ async def main():
                         log.info("SKIP TRADE: empirical confidence %.1f%% is below %.1f%% threshold.",
                                  confidence, MIN_CONFIDENCE)
                     else:
-                        before, currency = await read_balance(api)
-                        if before >= STAKE:
-                            contract_id, profit = await execute_trade(api, digit, currency)
-                            after, _ = await read_balance(api)
-                            trades += 1
-                            session_pl += profit
-                            if profit > 0:
-                                wins += 1
-                            else:
-                                losses += 1
-                            win_rate = (wins / trades * 100) if trades else 0
-                            recent.append((contract_id, digit, profit, after))
-                            recent = recent[-10:]
-                            log.info(
-                                "SETTLED DEMO contract=%s profit=%+.2f %s balance_before=%s "
-                                "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
-                                contract_id, profit, currency, before, after, session_pl,
-                                trades, wins, losses, win_rate,
-                            )
-                            log.info("RECENT DEMO TRADES %s",
-                                     " | ".join(
-                                         f"{cid}:D{d}:{p:+.2f}:bal={bal}"
-                                         for cid, d, p, bal in recent
-                                     ))
+                        # Defensive cooldown: never buy within 60 seconds of the
+                        # previous completed trade, even if a cycle ran late.
+                        since_last = time.monotonic() - last_trade_completed
+                        if last_trade_completed and since_last < INTERVAL:
+                            log.info("SKIP TRADE: 60-second trade cooldown has %.1fs remaining.",
+                                     INTERVAL - since_last)
                         else:
-                            log.warning("DEMO balance %s %s fell below stake %s; skipping buy.",
-                                        before, currency, STAKE)
+                            before, currency = await read_balance(api)
+                            if before >= STAKE:
+                                contract_id, profit = await execute_trade(api, digit, currency)
+                                after, _ = await read_balance(api)
+                                last_trade_completed = time.monotonic()
+                                trades += 1
+                                session_pl += profit
+                                if profit > 0:
+                                    wins += 1
+                                else:
+                                    losses += 1
+                                win_rate = (wins / trades * 100) if trades else 0
+                                recent.append((contract_id, digit, profit, after))
+                                recent = recent[-10:]
+                                log.info(
+                                    "SETTLED DEMO contract=%s profit=%+.2f %s balance_before=%s "
+                                    "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
+                                    contract_id, profit, currency, before, after, session_pl,
+                                    trades, wins, losses, win_rate,
+                                )
+                                log.info("RECENT DEMO TRADES %s",
+                                         " | ".join(
+                                             f"{cid}:D{d}:{p:+.2f}:bal={bal}"
+                                             for cid, d, p, bal in recent
+                                         ))
+                            else:
+                                log.warning("DEMO balance %s %s fell below stake %s; skipping buy.",
+                                            before, currency, STAKE)
         except Exception as exc:
             log.warning("Demo cycle failed: %s", exc)
 
-        # Never start another scan/trade cycle less than 60 seconds later.
-        # This also prevents a fast retry if a trade or connection takes over a minute.
         elapsed = time.monotonic() - cycle_started
-        await asyncio.sleep(max(1, INTERVAL - elapsed))
+        cycle_wait = max(1, INTERVAL - elapsed)
+        trade_wait = (max(1, INTERVAL - (time.monotonic() - last_trade_completed))
+                      if last_trade_completed else 1)
+        await asyncio.sleep(max(cycle_wait, trade_wait))
 
 
 if __name__ == "__main__":
