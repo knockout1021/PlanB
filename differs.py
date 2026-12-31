@@ -2,7 +2,7 @@
 
 Scans Volatility 50 Index ticks every few seconds. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. Trading runs 3 minutes, rests 5; a 55-second cooldown
+the empirical non-match rate is at least MIN_CONFIDENCE. An 8-hour cooldown
 after each completed trade prevents more than one trade per cooldown. It
 only connects to the demo account and reads the real Deriv demo balance.
 """
@@ -20,9 +20,9 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 55
-TRADE_SECONDS = 180  # trade for 3 minutes
-REST_SECONDS = 300   # then rest for 5 minutes
+TRADE_COOLDOWN = 8 * 3600  # 3 trades a day
+# Saved on disk so a restart does not add an extra trade.
+LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
@@ -115,6 +115,14 @@ async def execute_trade(api, market, digit, currency):
     raise RuntimeError(f"Contract {contract_id} did not settle within {SETTLE_TIMEOUT}s")
 
 
+def last_trade_time():
+    try:
+        with open(LAST_TRADE_FILE) as f:
+            return float(f.read())
+    except (OSError, ValueError):
+        return 0.0
+
+
 async def main():
     import websockets
 
@@ -128,16 +136,12 @@ async def main():
     wins = losses = trades = 0
     session_pl = Decimal("0")
     recent = []
-    last_trade_completed = 0.0
-
-    cycle_origin = time.monotonic()
 
     while True:
-        position = (time.monotonic() - cycle_origin) % (TRADE_SECONDS + REST_SECONDS)
-        if position >= TRADE_SECONDS:
-            wait = TRADE_SECONDS + REST_SECONDS - position
-            log.info("RESTING for %.0fs before the next 3-minute trading window.", wait)
-            await asyncio.sleep(wait)
+        wait = TRADE_COOLDOWN - (time.time() - last_trade_time())
+        if wait > 0:
+            log.info("NEXT TRADE in %.0f minutes (3 trades a day).", wait / 60)
+            await asyncio.sleep(min(wait, 600))
             continue
         cycle_started = time.monotonic()
         try:
@@ -176,43 +180,38 @@ async def main():
                                 confidence, MIN_CONFIDENCE,
                             )
                         else:
-                            since_last = time.monotonic() - last_trade_completed
-                            if last_trade_completed and since_last < TRADE_COOLDOWN:
-                                log.info(
-                                    "SKIP TRADE: trade cooldown has %.1fs remaining.",
-                                    TRADE_COOLDOWN - since_last,
+                            before, currency = await read_balance(api)
+                            if before >= STAKE:
+                                # Saved before buying, so an error cannot cause a repeat.
+                                with open(LAST_TRADE_FILE, "w") as f:
+                                    f.write(str(time.time()))
+                                contract_id, profit = await execute_trade(
+                                    api, market, digit, currency
                                 )
-                            else:
-                                before, currency = await read_balance(api)
-                                if before >= STAKE:
-                                    contract_id, profit = await execute_trade(
-                                        api, market, digit, currency
-                                    )
-                                    after, _ = await read_balance(api)
-                                    last_trade_completed = time.monotonic()
-                                    trades += 1
-                                    session_pl += profit
-                                    if profit > 0:
-                                        wins += 1
-                                    else:
-                                        losses += 1
-                                    win_rate = (wins / trades * 100) if trades else 0
-                                    recent.append((contract_id, market, digit, profit, after))
-                                    recent = recent[-10:]
-                                    log.info(
-                                        "SETTLED DEMO contract=%s market=%s profit=%+.2f %s balance_before=%s "
-                                        "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
-                                        contract_id, market, profit, currency, before, after, session_pl,
-                                        trades, wins, losses, win_rate,
-                                    )
-                                    log.info("RECENT DEMO TRADES %s",
-                                             " | ".join(
-                                                 f"{cid}:{m}:D{d}:{p:+.2f}:bal={bal}"
-                                                 for cid, m, d, p, bal in recent
-                                             ))
+                                after, _ = await read_balance(api)
+                                trades += 1
+                                session_pl += profit
+                                if profit > 0:
+                                    wins += 1
                                 else:
-                                    log.warning("DEMO balance %s %s is below stake %s; skipping buy.",
-                                                before, currency, STAKE)
+                                    losses += 1
+                                win_rate = (wins / trades * 100) if trades else 0
+                                recent.append((contract_id, market, digit, profit, after))
+                                recent = recent[-10:]
+                                log.info(
+                                    "SETTLED DEMO contract=%s market=%s profit=%+.2f %s balance_before=%s "
+                                    "balance_after=%s session_PL=%+.2f trades=%d wins=%d losses=%d win_rate=%.1f%%",
+                                    contract_id, market, profit, currency, before, after, session_pl,
+                                    trades, wins, losses, win_rate,
+                                )
+                                log.info("RECENT DEMO TRADES %s",
+                                         " | ".join(
+                                             f"{cid}:{m}:D{d}:{p:+.2f}:bal={bal}"
+                                             for cid, m, d, p, bal in recent
+                                         ))
+                            else:
+                                log.warning("DEMO balance %s %s is below stake %s; skipping buy.",
+                                            before, currency, STAKE)
         except Exception as exc:
             log.warning("Demo cycle failed: %s", exc)
 
