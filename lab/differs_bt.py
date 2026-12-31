@@ -96,9 +96,8 @@ async def main():
     print(f"digit the bot misreads: {100*sum(a != b for a, b in zip(seen, real))/len(real):.2f}% of ticks")
     for lag in (2, 1):
         print(f"\n--- contract settles {lag} tick(s) after the signal ---")
-        for t in (0, 84, 85, 86, 87):
-            report(f"bot as it is, >= {t}%", run(seen, real, t, lag), days, win, len(prices))
-        report("digits read correctly, 85%", run(real, real, 85, lag), days, win, len(prices))
+        for t in (0, 85, 88, 89, 90):
+            report(f"fixed bot, >= {t}%", run(real, real, t, lag), days, win, len(prices))
 
 
 asyncio.run(main())
