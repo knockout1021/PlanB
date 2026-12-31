@@ -100,4 +100,5 @@ async def main():
             report(f"fixed bot, >= {t}%", run(real, real, t, lag), days, win, len(prices))
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())
