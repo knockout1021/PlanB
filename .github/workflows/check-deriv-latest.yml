@@ -14,84 +14,146 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Query Deriv account using existing GitHub secrets
+      - name: Query Deriv demo account through the current REST and WebSocket API
         env:
           DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
           DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
         run: |
           set -euo pipefail
-          python -m pip install --quiet websocket-client
+          python -m pip install --quiet requests websocket-client
           python - <<'PY'
           import json, os, sys, time
+          import requests
           import websocket
 
-          token = os.environ.get("DERIV_TOKEN", "")
-          app_id = os.environ.get("DERIV_APP_ID", "")
+          token = os.environ.get("DERIV_TOKEN", "").strip()
+          app_id = os.environ.get("DERIV_APP_ID", "").strip()
           if not token or not app_id:
               raise SystemExit("Missing DERIV_TOKEN or DERIV_APP_ID GitHub secret.")
 
-          # Prefer Deriv's currently documented endpoint. Retry transient edge/DNS
-          # failures, then try the legacy-compatible Deriv endpoint.
-          endpoints = [
-              f"wss://ws.derivws.com/websockets/v3?app_id={app_id}",
-              f"wss://ws.binaryws.com/websockets/v3?app_id={app_id}",
-          ]
-          ws = None
-          errors = []
-          for endpoint in endpoints:
-              for attempt in range(1, 4):
-                  try:
-                      ws = websocket.create_connection(endpoint, timeout=25)
-                      print(f"Connected to Deriv endpoint (attempt {attempt}).")
-                      break
-                  except Exception as exc:
-                      errors.append(f"{endpoint.split('/')[2]} attempt {attempt}: {type(exc).__name__}: {exc}")
-                      time.sleep(attempt * 2)
-              if ws:
-                  break
-          if not ws:
-              raise SystemExit("Could not connect to Deriv after retries. " + " | ".join(errors))
+          base = "https://api.derivws.com"
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Deriv-App-ID": app_id,
+              "Accept": "application/json",
+          }
 
-          def request(payload, expected):
+          def fail_response(label, response):
+              try:
+                  body = response.json()
+                  detail = body.get("errors", body)
+              except Exception:
+                  detail = response.text[:500]
+              raise SystemExit(f"{label} failed (HTTP {response.status_code}): {detail}")
+
+          # New Deriv API: resolve the user's own demo account using the
+          # existing server-side token; never accept a real account.
+          accounts_response = requests.get(
+              f"{base}/trading/v1/options/accounts",
+              headers=headers,
+              timeout=25,
+          )
+          if not accounts_response.ok:
+              fail_response("Deriv account lookup", accounts_response)
+
+          payload = accounts_response.json()
+          def find_accounts(value):
+              found = []
+              if isinstance(value, dict):
+                  if value.get("account_id") and (
+                      value.get("account_type") or value.get("type") or value.get("is_demo") is not None
+                  ):
+                      found.append(value)
+                  for child in value.values():
+                      found.extend(find_accounts(child))
+              elif isinstance(value, list):
+                  for child in value:
+                      found.extend(find_accounts(child))
+              return found
+
+          candidates = find_accounts(payload)
+          demo_accounts = [
+              a for a in candidates
+              if a.get("is_demo") is True
+              or str(a.get("account_type", a.get("type", ""))).lower() in ("demo", "virtual")
+              or str(a.get("account_type", a.get("type", ""))).lower().startswith("demo")
+          ]
+          if not demo_accounts:
+              raise SystemExit(
+                  "No demo Options account was returned by Deriv. "
+                  "No WebSocket session was opened and no trade data was read."
+              )
+          account = demo_accounts[0]
+          account_id = str(account["account_id"])
+
+          otp_response = requests.post(
+              f"{base}/trading/v1/options/accounts/{account_id}/otp",
+              headers=headers,
+              timeout=25,
+          )
+          if not otp_response.ok:
+              fail_response("Deriv demo WebSocket OTP request", otp_response)
+          otp_data = otp_response.json().get("data", {})
+          ws_url = otp_data.get("url")
+          if not ws_url or "ws/demo" not in ws_url:
+              raise SystemExit("Deriv did not return a demo-scoped WebSocket URL; safety stop.")
+
+          ws = websocket.create_connection(ws_url, timeout=25)
+          def request(payload, expected, timeout=25):
+              payload = dict(payload)
+              payload["req_id"] = int(time.time() * 1000) % 2147483647
               ws.send(json.dumps(payload))
-              deadline = time.time() + 30
+              deadline = time.time() + timeout
               while time.time() < deadline:
                   data = json.loads(ws.recv())
                   if data.get("error"):
-                      raise RuntimeError(data["error"].get("message", "Deriv API error"))
+                      err = data["error"]
+                      raise RuntimeError(err.get("message", "Deriv WebSocket API error"))
                   if data.get("msg_type") == expected:
                       return data
-              raise TimeoutError(f"Timed out waiting for {expected} response")
+              raise TimeoutError(f"Timed out waiting for Deriv {expected} response")
 
           try:
-              auth = request({"authorize": token}, "authorize")
-              account = auth.get("authorize", {})
-              login_id = account.get("loginid", "")
-              if not str(login_id).startswith("VRTC"):
-                  raise SystemExit(f"Safety stop: authorized account is not a Deriv demo account ({login_id}).")
+              # The endpoint itself is demo-scoped; verify the session's
+              # account identity too before returning any account information.
+              balance_result = request({"balance": 1}, "balance")
+              balance_data = balance_result.get("balance", {})
+              balance_login = str(balance_data.get("loginid", ""))
+              if balance_login and not balance_login.startswith("VRTC"):
+                  raise SystemExit("Safety stop: Deriv session did not identify as a demo account.")
 
-              result = request({
+              history = request({
                   "profit_table": 1,
                   "description": 1,
                   "limit": 1,
-                  "sort": "DESC"
+                  "sort": "DESC",
               }, "profit_table")
-              rows = result.get("profit_table", {}).get("transactions", [])
+              rows = history.get("profit_table", {}).get("transactions", [])
+              current_balance = balance_data.get("balance")
+              currency = balance_data.get("currency")
+
               if not rows:
-                  print("DERIV_RESULT=No settled trade found in Deriv profit history.")
+                  print("DERIV_RESULT=" + json.dumps({
+                      "account_id": account_id,
+                      "status": "No settled trade found in Deriv profit history.",
+                      "current_balance": current_balance,
+                      "currency": currency,
+                  }, separators=(",", ":")))
               else:
-                  t = rows[0]
-                  out = {
-                      "account": login_id,
-                      "contract_id": t.get("contract_id"),
-                      "market": t.get("shortcode") or t.get("underlying"),
-                      "time": t.get("sell_time") or t.get("exit_tick_time") or t.get("transaction_time"),
-                      "profit": t.get("profit"),
-                      "buy_price": t.get("buy_price"),
-                      "sell_price": t.get("sell_price"),
-                      "balance_after": t.get("balance_after")
+                  trade = rows[0]
+                  result = {
+                      "account_id": account_id,
+                      "contract_id": trade.get("contract_id"),
+                      "market": trade.get("shortcode") or trade.get("underlying"),
+                      "time": trade.get("sell_time") or trade.get("exit_tick_time") or trade.get("transaction_time"),
+                      "profit": trade.get("profit"),
+                      "buy_price": trade.get("buy_price"),
+                      "sell_price": trade.get("sell_price"),
+                      "balance_after_trade": trade.get("balance_after"),
+                      "current_balance": current_balance,
+                      "currency": currency,
                   }
-                  print("DERIV_RESULT=" + json.dumps(out, separators=(",", ":")))
+                  print("DERIV_RESULT=" + json.dumps(result, separators=(",", ":")))
           finally:
               ws.close()
           PY
