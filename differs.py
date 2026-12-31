@@ -26,18 +26,9 @@ SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
 
 
-def final_digit(value):
-    """Return the last displayed decimal digit from a Deriv quote."""
-    raw = str(value).strip()
-    if "." in raw:
-        decimals = raw.split(".", 1)[1]
-        digits = "".join(ch for ch in decimals if ch.isdigit())
-        if digits:
-            return int(digits[-1])
-    digits = "".join(ch for ch in raw if ch.isdigit())
-    if not digits:
-        raise ValueError(f"Cannot read final digit from quote {value!r}")
-    return int(digits[-1])
+def final_digit(value, pip_size):
+    """Return the last decimal digit of a quote, keeping trailing zeros."""
+    return int(f"{float(value):.{int(pip_size)}f}"[-1])
 
 
 async def scan(api, market):
@@ -49,6 +40,7 @@ async def scan(api, market):
         "style": "ticks",
     })
     prices = result.get("history", {}).get("prices", [])
+    pip_size = result["pip_size"]
     if len(prices) < 30:
         raise RuntimeError(f"Not enough recent ticks to scan {market}")
 
@@ -60,7 +52,7 @@ async def scan(api, market):
     candidates = []
     for window in windows:
         sample = prices[-window:]
-        counts = Counter(final_digit(price) for price in sample)
+        counts = Counter(final_digit(price, pip_size) for price in sample)
         highest = max(counts.values())
         digit = min(d for d, count in counts.items() if count == highest)
         confidence = (Decimal(window - counts[digit]) / Decimal(window)) * Decimal(100)
