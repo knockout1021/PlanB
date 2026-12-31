@@ -1,0 +1,75 @@
+name: Check latest Deriv demo trade
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/check-deriv-latest.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  latest-trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Query Deriv account using existing GitHub secrets
+        env:
+          DERIV_TOKEN: ${{ secrets.DERIV_TOKEN }}
+          DERIV_APP_ID: ${{ secrets.DERIV_APP_ID }}
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet websocket-client
+          python - <<'PY'
+          import json, os, sys, time
+          import websocket
+
+          token = os.environ.get("DERIV_TOKEN", "")
+          app_id = os.environ.get("DERIV_APP_ID", "")
+          if not token or not app_id:
+              raise SystemExit("Missing DERIV_TOKEN or DERIV_APP_ID GitHub secret.")
+
+          ws = websocket.create_connection(
+              f"wss://ws.derivws.com/websockets/v3?app_id={app_id}",
+              timeout=20
+          )
+          def request(payload):
+              ws.send(json.dumps(payload))
+              while True:
+                  data = json.loads(ws.recv())
+                  if data.get("error"):
+                      raise RuntimeError(data["error"].get("message", "Deriv API error"))
+                  if data.get("msg_type") == "authorize":
+                      return data
+                  if "profit_table" in data:
+                      return data
+          auth = request({"authorize": token})
+          account = auth.get("authorize", {})
+          login_id = account.get("loginid", "")
+          if not str(login_id).startswith("VRTC"):
+              raise SystemExit(f"Safety stop: authorized account is not a Deriv demo account ({login_id}).")
+          result = request({
+              "profit_table": 1,
+              "description": 1,
+              "limit": 1,
+              "sort": "DESC"
+          })
+          rows = result.get("profit_table", {}).get("transactions", [])
+          if not rows:
+              print("DERIV_RESULT=No settled trade found in Deriv profit history.")
+          else:
+              t = rows[0]
+              out = {
+                  "account": login_id,
+                  "contract_id": t.get("contract_id"),
+                  "market": t.get("shortcode") or t.get("underlying"),
+                  "time": t.get("sell_time") or t.get("exit_tick_time") or t.get("transaction_time"),
+                  "profit": t.get("profit"),
+                  "buy_price": t.get("buy_price"),
+                  "sell_price": t.get("sell_price"),
+                  "balance_after": t.get("balance_after")
+              }
+              print("DERIV_RESULT=" + json.dumps(out, separators=(",", ":")))
+          ws.close()
+          PY
