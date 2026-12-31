@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PlanB demo trades</title>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0d1117;color:#e6edf3;font:15px system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:20px;margin:4px 0}
+.sub{color:#8b949e;font-size:13px}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.card{background:#161b22;border-radius:10px;padding:12px}
+.card b{display:block;font-size:22px}
+table{width:100%;border-collapse:collapse}
+th,td{padding:8px 4px;border-bottom:1px solid #21262d;text-align:right}
+th:first-child,td:first-child{text-align:left}
+th{color:#8b949e;font-weight:500}
+.w{color:#3fb950}.l{color:#f85149}
+</style>
+</head>
+<body><main>
+<h1>PlanB trades (DEMO)</h1>
+<div class="sub" id="upd">Loading…</div>
+<div class="cards">
+<div class="card">Result<b id="pl">–</b></div>
+<div class="card">Demo balance<b id="bal">–</b></div>
+<div class="card">Wins / losses<b id="wl">–</b></div>
+<div class="card">Win rate<b id="rate">–</b><span class="sub">needs 94.6% to break even</span></div>
+</div>
+<table><thead><tr><th>Time</th><th>Market</th><th>Profit</th><th>Balance</th></tr></thead><tbody id="rows"></tbody></table>
+</main>
+<script>
+const URL_="https://raw.githubusercontent.com/knockout1021/PlanB/dashboard-data/trades.json";
+const $=id=>document.getElementById(id);
+const when=s=>new Date(s.replace(" ","T")+"Z").toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
+const money=n=>(n<0?"-$":"+$")+Math.abs(n).toFixed(2);
+async function load(){
+  try{
+    const d=await (await fetch(URL_+"?t="+Date.now(),{cache:"no-store"})).json();
+    $("upd").textContent="Data copied "+when(d.updated)+". Totals cover all logged trades.";
+    $("pl").textContent=money(d.profit); $("pl").className=d.profit<0?"l":"w";
+    $("bal").textContent=d.trades.length?"$"+d.trades[0].balance:"–";
+    $("wl").textContent=d.wins+" / "+d.losses;
+    $("rate").textContent=d.count?(100*d.wins/d.count).toFixed(1)+"%":"–";
+    $("rows").replaceChildren(...d.trades.map(t=>{
+      const tr=document.createElement("tr");
+      [when(t.time),t.market,money(t.profit),t.balance].forEach((v,i)=>{
+        const td=document.createElement("td"); td.textContent=v;
+        if(i===2) td.className=t.profit>0?"w":"l"; tr.appendChild(td);});
+      return tr;}));
+  }catch(e){$("upd").textContent="Could not load trade data. It will try again in a minute.";}
+}
+load(); setInterval(load,60000);
+</script>
+</body></html>

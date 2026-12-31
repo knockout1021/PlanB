@@ -1,0 +1,46 @@
+name: Publish trade dashboard data
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/10 * * * *'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-dashboard
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read trades from Altare
+        env:
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          SSHPASS: ${{ secrets.ALTARE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          command -v sshpass >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq sshpass; }
+          mkdir -p "$HOME/.ssh" out
+          ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes "$ALTARE_USER@$ALTARE_HOST" python3 - < dashboard/export.py > out/trades.json
+          python3 -c 'import json; print("trades:", json.load(open("out/trades.json"))["count"])'
+      - name: Save to the data branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          echo '{"git":{"deploymentEnabled":false}}' > vercel.json
+          git init -q -b dashboard-data
+          git config user.name dashboard
+          git config user.email actions@users.noreply.github.com
+          git add trades.json vercel.json
+          git commit -qm "Update trade data"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dashboard-data
