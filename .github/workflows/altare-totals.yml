@@ -37,9 +37,9 @@ jobs:
             /Demo cycle failed/ { f++; m=$0; sub(/.*Demo cycle failed: /,"",m); why[m]++ }
             /SETTLED DEMO/ { s++
               for (i=3;i<=NF;i++) { split($i,a,"="); if (a[1]=="balance_before") b=a[2]; if (a[1]=="balance_after") x=a[2]; if (a[1]=="profit") p=a[2]+0 }
-              if (prev != "") { g = b - prev; if (g > 0.005 || g < -0.005) { gn++; gs += g; size[sprintf("%.2f", g)]++ } }
+              if (prev != "") { g = b - prev; if (g > 1 || g < -1) printf "CHECK big %.2f between %s and %s %s\n", g, pt, $1, $2; if (g > 0.005 || g < -0.005) { gn++; gs += g; size[sprintf("%.2f", g)]++ } }
               d = (x - b) - p; if (d > 0.005 || d < -0.005) { dn++; ds += d }
-              prev = x }
+              prev = x; pt = $1 " " $2 }
             END { printf "CHECK opened=%d settled=%d failed=%d gaps=%d gap_sum=%.2f inside=%d inside_sum=%.2f\n", o, s, f, gn, gs, dn, ds
                   for (k in size) printf "CHECK gap %s x%d\n", k, size[k]
                   for (k in why) printf "CHECK fail x%d %s\n", why[k], k }' /opt/planb/bot.log
