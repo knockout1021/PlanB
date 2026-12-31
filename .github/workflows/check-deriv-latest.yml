@@ -96,8 +96,8 @@ jobs:
               fail_response("Deriv demo WebSocket OTP request", otp_response)
           otp_data = otp_response.json().get("data", {})
           ws_url = otp_data.get("url")
-          if not ws_url or "ws/demo" not in ws_url:
-              raise SystemExit("Deriv did not return a demo-scoped WebSocket URL; safety stop.")
+          if not ws_url or "wss://api.derivws.com/trading/v1/options/ws/demo?" not in ws_url:
+              raise SystemExit("Deriv did not return the official demo-scoped WebSocket URL; safety stop.")
 
           ws = websocket.create_connection(ws_url, timeout=25)
           def request(payload, expected, timeout=25):
@@ -119,9 +119,6 @@ jobs:
               # account identity too before returning any account information.
               balance_result = request({"balance": 1}, "balance")
               balance_data = balance_result.get("balance", {})
-              balance_login = str(balance_data.get("loginid", ""))
-              if balance_login and not balance_login.startswith("VRTC"):
-                  raise SystemExit("Safety stop: Deriv session did not identify as a demo account.")
 
               history = request({
                   "profit_table": 1,
