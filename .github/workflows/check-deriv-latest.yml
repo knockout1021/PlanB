@@ -123,7 +123,7 @@ jobs:
               history = request({
                   "profit_table": 1,
                   "description": 1,
-                  "limit": 1,
+                  "limit": 11,
                   "sort": "DESC",
               }, "profit_table")
               rows = history.get("profit_table", {}).get("transactions", [])
@@ -138,20 +138,29 @@ jobs:
                       "currency": currency,
                   }, separators=(",", ":")))
               else:
-                  trade = rows[0]
-                  result = {
+                  previous = []
+                  for trade in rows[1:11]:
+                      buy_price = trade.get("buy_price")
+                      sell_price = trade.get("sell_price")
+                      profit = trade.get("profit")
+                      if profit is None and buy_price is not None and sell_price is not None:
+                          profit = round(float(sell_price) - float(buy_price), 2)
+                      previous.append({
+                          "contract_id": trade.get("contract_id"),
+                          "market": trade.get("underlying_symbol") or trade.get("underlying") or trade.get("shortcode"),
+                          "contract_type": trade.get("contract_type") or trade.get("contract_category"),
+                          "time": trade.get("sell_time") or trade.get("exit_tick_time") or trade.get("transaction_time"),
+                          "buy_price": buy_price,
+                          "sell_price": sell_price,
+                          "profit": profit,
+                      })
+                  print("DERIV_RESULT=" + json.dumps({
                       "account_id": account_id,
-                      "contract_id": trade.get("contract_id"),
-                      "market": trade.get("shortcode") or trade.get("underlying"),
-                      "time": trade.get("sell_time") or trade.get("exit_tick_time") or trade.get("transaction_time"),
-                      "profit": trade.get("profit"),
-                      "buy_price": trade.get("buy_price"),
-                      "sell_price": trade.get("sell_price"),
-                      "balance_after_trade": trade.get("balance_after"),
+                      "excluded_latest_contract_id": rows[0].get("contract_id"),
+                      "trades_before_latest": previous,
                       "current_balance": current_balance,
                       "currency": currency,
-                  }
-                  print("DERIV_RESULT=" + json.dumps(result, separators=(",", ":")))
+                  }, separators=(",", ":")))
           finally:
               ws.close()
           PY
