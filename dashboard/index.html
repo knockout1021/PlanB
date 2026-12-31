@@ -64,39 +64,41 @@ async function load(){
   }catch(e){$("upd").textContent="Could not load trade data. Retrying in 10 seconds.";}
 }
 
+function renderDeriv(d){
+  window.lastDerivChecked=Number(d.checked_at)||0;
+  $("deriv-bal").textContent=d.current_balance==null?"–":(d.currency||"USD")+" "+Number(d.current_balance).toFixed(2);
+  $("deriv-time").textContent=d.checked_at?new Date(Number(d.checked_at)*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
+  $("deriv-status").textContent=d.status||("Live Deriv demo history loaded · account "+d.account_id);
+  const trades=d.trades_before_latest||[];
+  $("deriv-rows").replaceChildren(...trades.map(t=>{
+    const tr=document.createElement("tr");
+    const time=t.time?new Date(Number(t.time)*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
+    [time,t.market||"–",t.profit==null?"–":money(Number(t.profit)),String(t.contract_id||"–")].forEach((v,i)=>{
+      const td=document.createElement("td");td.textContent=v;
+      if(i===2&&t.profit!=null)td.className=Number(t.profit)>=0?"w":"l";
+      tr.appendChild(td);
+    });return tr;
+  }));
+}
 async function loadDeriv(){
   try{
-    const r=await fetch(DERIV_URL+"?t="+Date.now(),{cache:"no-store"});
-    if(!r.ok) throw new Error("HTTP "+r.status);
+    const r=await fetch("/api/refresh",{method:"GET",cache:"no-store"});
     const d=await r.json();
-    window.lastDerivChecked=Number(d.checked_at)||0;
-    $("deriv-bal").textContent=d.current_balance==null?"–":(d.currency||"USD")+" "+Number(d.current_balance).toFixed(2);
-    $("deriv-time").textContent=d.checked_at?new Date(Number(d.checked_at)*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
-    $("deriv-status").textContent=d.status||("Deriv demo history loaded · account "+d.account_id);
-    const trades=d.trades_before_latest||[];
-    $("deriv-rows").replaceChildren(...trades.map(t=>{
-      const tr=document.createElement("tr");
-      const time=t.time?new Date(Number(t.time)*1000).toLocaleString([],{month:"short",day:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
-      [time,t.market||"–",t.profit==null?"–":money(Number(t.profit)),String(t.contract_id||"–")].forEach((v,i)=>{
-        const td=document.createElement("td");td.textContent=v;
-        if(i===2&&t.profit!=null)td.className=Number(t.profit)>=0?"w":"l";
-        tr.appendChild(td);
-      });return tr;
-    }));
-  }catch(e){$("deriv-status").textContent="No Deriv refresh has been published yet. Tap Refresh from Deriv.";}
+    if(!r.ok) throw new Error(d.error||("HTTP "+r.status));
+    renderDeriv(d);
+  }catch(e){$("deriv-status").textContent=e.message||"Could not load live Deriv data.";}
 }
 $("refresh").addEventListener("click",async()=>{
-  const b=$("refresh");const previousCheck=window.lastDerivChecked||0;let completed=false;b.disabled=true;b.textContent="Refreshing…";$("deriv-status").textContent="Requesting a fresh Deriv history check…";
+  const b=$("refresh");b.disabled=true;b.textContent="Refreshing…";$("deriv-status").textContent="Querying Deriv directly…";
   try{
-    const r=await fetch("/api/refresh",{method:"POST"});
-    const data=await r.json().catch(()=>({}));
-    if(!r.ok) throw new Error(data.error||("HTTP "+r.status));
-    $("deriv-status").textContent="Deriv check started. Waiting for the latest result…";
-    for(let i=0;i<18;i++){await new Promise(resolve=>setTimeout(resolve,2500));await loadDeriv();if((window.lastDerivChecked||0)>previousCheck){completed=true;break;}}\n    if(!completed)$("deriv-status").textContent="Refresh is taking longer than expected. The last published result is still shown.";
-  }catch(e){$("deriv-status").textContent="Refresh request failed: "+e.message;}
+    const r=await fetch("/api/refresh",{method:"POST",cache:"no-store"});
+    const d=await r.json();
+    if(!r.ok) throw new Error(d.error||("HTTP "+r.status));
+    renderDeriv(d);
+  }catch(e){$("deriv-status").textContent="Refresh failed: "+e.message;}
   finally{b.disabled=false;b.textContent="Refresh from Deriv";}
 });
-load();loadDeriv();setInterval(load,10000);setInterval(loadDeriv,10000);
+load();loadDeriv();setInterval(load,10000);
 
 </script>
 </body></html>
