@@ -38,8 +38,10 @@ const when=s=>new Date(s.replace(" ","T")+"Z").toLocaleString([], {day:"numeric"
 const money=n=>(n<0?"-$":"+$")+Math.abs(n).toFixed(2);
 async function load(){
   try{
-    const d=await (await fetch(URL_+"?t="+Date.now(),{cache:"no-store"})).json();
-    $("upd").textContent="Data copied "+when(d.updated)+". Totals cover all logged trades.";
+    const response=await fetch(URL_+"?t="+Date.now(),{cache:"no-store"});
+    if(!response.ok) throw new Error("HTTP "+response.status);
+    const d=await response.json();
+    $("upd").textContent="Data copied "+when(d.updated)+". Checking for updates every 10 seconds.";
     $("pl").textContent=money(d.profit); $("pl").className=d.profit<0?"l":"w";
     $("bal").textContent=d.trades.length?"$"+d.trades[0].balance:"–";
     $("wl").textContent=d.wins+" / "+d.losses;
@@ -50,8 +52,8 @@ async function load(){
         const td=document.createElement("td"); td.textContent=v;
         if(i===2) td.className=t.profit>0?"w":"l"; tr.appendChild(td);});
       return tr;}));
-  }catch(e){$("upd").textContent="Could not load trade data. It will try again in a minute.";}
+  }catch(e){$("upd").textContent="Could not load trade data. Retrying in 10 seconds.";}
 }
-load(); setInterval(load,60000);
+load(); setInterval(load,10000);
 </script>
 </body></html>
