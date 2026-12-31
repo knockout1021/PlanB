@@ -25,6 +25,16 @@ async def main():
         for w in (1, 5, 20, 100):
             rules[f"follow last {w}"] = lambda i, w=w: trend(i, w, True)
             rules[f"against last {w}"] = lambda i, w=w: trend(i, w, False)
+        def strong(i, follow):
+            r = prices[i - 10:i + 1]
+            ups = sum(b > a for a, b in zip(r, r[1:]))
+            downs = sum(b < a for a, b in zip(r, r[1:]))
+            if max(ups, downs) < 9:
+                return None
+            return (ups > downs) if follow else not (ups > downs)
+
+        rules["follow 9 of 10"] = lambda i: strong(i, True)
+        rules["against 9 of 10"] = lambda i: strong(i, False)
         for name, rule in rules.items():
             i, n, won = 100, 0, 0
             while i + 1 + dur < len(prices):
