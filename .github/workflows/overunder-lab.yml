@@ -1,0 +1,18 @@
+name: Over Under payouts
+on:
+  push:
+    branches: [backtest-lab]
+    paths: [lab/overunder.py, .github/workflows/overunder-lab.yml]
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install websockets
+      - run: python -u lab/overunder.py
