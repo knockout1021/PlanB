@@ -175,6 +175,13 @@ async def discover_us_markets(api):
             available = (await api.call({"contracts_for": symbol})
                          ).get("contracts_for", {}).get("available", [])
             valid = {}
+            inventory = sorted({
+                (str(item.get("contract_type")), str(item.get("min_contract_duration") or "?"),
+                 str(item.get("max_contract_duration") or "?"))
+                for item in available
+            })
+            log.info("US CONTRACT INVENTORY name=%s symbol=%s offers=%s",
+                     requested, symbol, inventory)
             for contract in available:
                 kind = contract.get("contract_type")
                 if kind not in ("CALL", "PUT"):
@@ -217,10 +224,11 @@ async def get_us_signal(api, symbol, now):
     if now - (int(m5[-1]["epoch"]) + 300) > 900:
         return None
     side, info = bot.signal(m5, m15)
+    # Deriv Rise is PUT; Deriv Fall is CALL.
     if side == "MULTUP":
-        return "CALL", info
-    if side == "MULTDOWN":
         return "PUT", info
+    if side == "MULTDOWN":
+        return "CALL", info
     return None
 
 
