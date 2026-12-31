@@ -41,7 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           git clone --quiet --depth 1 --branch dashboard-data "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
-          cp out/trades.json out/vercel.json data/
+          cp out/trades.json data/trades.json
+echo '{"git":{"deploymentEnabled":false}}' > data/vercel.json
           cd data
           git config user.name dashboard
           git config user.email actions@users.noreply.github.com
