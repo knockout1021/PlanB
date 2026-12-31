@@ -8,7 +8,11 @@ on:
       - '.github/workflows/check-deriv-latest.yml'
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: deriv-live-refresh
+  cancel-in-progress: false
 
 jobs:
   latest-trade:
@@ -22,7 +26,8 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet requests websocket-client
-          python - <<'PY'
+          mkdir -p out
+          python - <<'PY' | tee out/result.log
           import json, os, sys, time
           import requests
           import websocket
@@ -164,3 +169,27 @@ jobs:
           finally:
               ws.close()
           PY
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          lines = Path("out/result.log").read_text().splitlines()
+          matches = [line.split("DERIV_RESULT=", 1)[1] for line in lines if "DERIV_RESULT=" in line]
+          if not matches:
+              raise SystemExit("Deriv result marker was not produced.")
+          data = json.loads(matches[-1])
+          data["checked_at"] = __import__("time").time()
+          Path("out/deriv-live.json").write_text(json.dumps(data, separators=(",", ":")) + "\\n")
+          PY
+
+      - name: Publish fresh Deriv result to dashboard data branch
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd out
+          git init -q -b dashboard-data
+          git config user.name dashboard
+          git config user.email actions@users.noreply.github.com
+          git add deriv-live.json
+          git commit -qm "Refresh live Deriv demo data"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dashboard-data
