@@ -69,6 +69,7 @@ async function loadDeriv(){
     const r=await fetch(DERIV_URL+"?t="+Date.now(),{cache:"no-store"});
     if(!r.ok) throw new Error("HTTP "+r.status);
     const d=await r.json();
+    window.lastDerivChecked=Number(d.checked_at)||0;
     $("deriv-bal").textContent=d.current_balance==null?"–":(d.currency||"USD")+" "+Number(d.current_balance).toFixed(2);
     $("deriv-time").textContent=d.checked_at?new Date(Number(d.checked_at)*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
     $("deriv-status").textContent=d.status||("Deriv demo history loaded · account "+d.account_id);
@@ -85,13 +86,13 @@ async function loadDeriv(){
   }catch(e){$("deriv-status").textContent="No Deriv refresh has been published yet. Tap Refresh from Deriv.";}
 }
 $("refresh").addEventListener("click",async()=>{
-  const b=$("refresh");b.disabled=true;b.textContent="Refreshing…";$("deriv-status").textContent="Requesting a fresh Deriv history check…";
+  const b=$("refresh");const previousCheck=window.lastDerivChecked||0;let completed=false;b.disabled=true;b.textContent="Refreshing…";$("deriv-status").textContent="Requesting a fresh Deriv history check…";
   try{
     const r=await fetch("/api/refresh",{method:"POST"});
     const data=await r.json().catch(()=>({}));
     if(!r.ok) throw new Error(data.error||("HTTP "+r.status));
     $("deriv-status").textContent="Deriv check started. Waiting for the latest result…";
-    for(let i=0;i<18;i++){await new Promise(resolve=>setTimeout(resolve,2500));await loadDeriv();}
+    for(let i=0;i<18;i++){await new Promise(resolve=>setTimeout(resolve,2500));await loadDeriv();if((window.lastDerivChecked||0)>previousCheck){completed=true;break;}}\n    if(!completed)$("deriv-status").textContent="Refresh is taking longer than expected. The last published result is still shown.";
   }catch(e){$("deriv-status").textContent="Refresh request failed: "+e.message;}
   finally{b.disabled=false;b.textContent="Refresh from Deriv";}
 });
