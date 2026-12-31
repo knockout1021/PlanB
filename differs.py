@@ -2,7 +2,7 @@
 
 Scans Volatility 50 Index ticks every few seconds. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. An 8-minute cooldown
+the empirical non-match rate is at least MIN_CONFIDENCE. A 2-minute cooldown
 after each completed trade prevents more than one trade per cooldown. It
 only connects to the demo account and reads the real Deriv demo balance.
 """
@@ -20,7 +20,7 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 8 * 60  # one trade, then 7 minutes of rest; scanning never stops
+TRADE_COOLDOWN = 2 * 60  # one trade every 2 minutes; scanning never stops
 # Saved on disk so a restart does not add an extra trade.
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
