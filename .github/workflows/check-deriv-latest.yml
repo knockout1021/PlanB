@@ -178,7 +178,7 @@ jobs:
               raise SystemExit("Deriv result marker was not produced.")
           data = json.loads(matches[-1])
           data["checked_at"] = __import__("time").time()
-          Path("out/deriv-live.json").write_text(json.dumps(data, separators=(",", ":")) + "\\n")
+          Path("out/deriv-live.json").write_text(json.dumps(data, separators=(",", ":")) + "\n")
           PY
 
       - name: Publish fresh Deriv result to dashboard data branch
