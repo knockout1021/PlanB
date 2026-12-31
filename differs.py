@@ -12,7 +12,7 @@ import os
 import sys
 import time
 from collections import Counter
-from decimal import Decimal
+from decimal import Decimal, ROUND_UP
 
 import bot
 
@@ -25,6 +25,10 @@ TRADE_COOLDOWN = 8 * 60  # one trade, then 7 minutes of rest; scanning never sto
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
 SETTLE_TIMEOUT = 35
+# Loss recovery (demo only): after a Differs loss, the next stake is sized to win
+# it back. Capped, because each step is about 18 times the one before.
+RECOVERY_STEPS = 2
+RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
 log = logging.getLogger("differs")
 
 
@@ -82,11 +86,45 @@ async def read_balance(api):
     return Decimal(str(data["balance"])), data["currency"]
 
 
-async def execute_trade(api, market, digit, currency):
+def load_recovery():
+    try:
+        with open(RECOVERY_FILE) as f:
+            step, lost = f.read().split()
+        return int(step), Decimal(lost)
+    except (OSError, ValueError, ArithmeticError):
+        return 0, Decimal("0")
+
+
+def save_recovery(step, lost):
+    with open(RECOVERY_FILE, "w") as f:
+        f.write(f"{step} {lost}")
+
+
+def next_recovery(step, lost, stake, profit):
+    """Return (step, lost) after a settled trade."""
+    if profit > 0 or step >= RECOVERY_STEPS:
+        return 0, Decimal("0")
+    return step + 1, lost + (-profit if profit < 0 else stake)
+
+
+async def recovery_stake(api, market, digit, currency, lost):
+    """Stake whose win covers the loss plus one normal 0.02 profit."""
+    if not lost:
+        return STAKE
+    probe = (await api.call({
+        "proposal": 1, "basis": "stake", "amount": 100, "currency": currency,
+        "contract_type": "DIGITDIFF", "underlying_symbol": market,
+        "duration": 1, "duration_unit": "t", "barrier": str(digit),
+    }))["proposal"]
+    ratio = (Decimal(str(probe["payout"])) - 100) / 100
+    return ((lost + Decimal("0.02")) / ratio).quantize(Decimal("0.01"), rounding=ROUND_UP)
+
+
+async def execute_trade(api, market, digit, currency, stake):
     proposal = (await api.call({
         "proposal": 1,
         "basis": "stake",
-        "amount": float(STAKE),
+        "amount": float(stake),
         "currency": currency,
         "contract_type": "DIGITDIFF",
         "underlying_symbol": market,
@@ -96,11 +134,11 @@ async def execute_trade(api, market, digit, currency):
     }))["proposal"]
     bought = (await api.call({
         "buy": proposal["id"],
-        "price": float(STAKE),
+        "price": float(stake),
     }))["buy"]
     contract_id = bought["contract_id"]
     log.info("OPENED DEMO contract=%s market=%s target=DIFFERS %d stake=%s %s",
-             contract_id, market, digit, STAKE, currency)
+             contract_id, market, digit, stake, currency)
 
     deadline = time.monotonic() + SETTLE_TIMEOUT
     while time.monotonic() < deadline:
@@ -361,13 +399,21 @@ async def main():
                                 log.info("SKIP TRADE: resting, next trade in %.0fs.", wait)
                             else:
                                 before, currency = await read_balance(api)
-                                if before >= STAKE:
+                                step, lost = load_recovery()
+                                stake = await recovery_stake(api, market, digit, currency, lost)
+                                if before >= stake:
                                     # Saved before buying, so an error cannot cause a repeat.
                                     with open(LAST_TRADE_FILE, "w") as f:
                                         f.write(str(time.time()))
+                                    # Reset first: an unknown result must not repeat a big stake.
+                                    save_recovery(0, Decimal("0"))
+                                    if step:
+                                        log.info("RECOVERY step %d of %d: stake=%s to win back %s",
+                                                 step, RECOVERY_STEPS, stake, lost)
                                     contract_id, profit = await execute_trade(
-                                        api, market, digit, currency
+                                        api, market, digit, currency, stake
                                     )
+                                    save_recovery(*next_recovery(step, lost, stake, profit))
                                     after, _ = await read_balance(api)
                                     trades += 1
                                     session_pl += profit
