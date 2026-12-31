@@ -8,7 +8,13 @@
 :root{color-scheme:dark}
 body{margin:0;background:#0d1117;color:#e6edf3;font:15px system-ui,sans-serif}
 main{max-width:640px;margin:auto;padding:16px}
-h1{font-size:20px;margin:4px 0}\nbutton{background:#238636;color:white;border:0;border-radius:8px;padding:10px 14px;font-weight:650;margin:12px 0;cursor:pointer}\nbutton:disabled{opacity:.55;cursor:wait}\n.panel{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:12px;margin:16px 0}\n.panel h2{font-size:16px;margin:0 0 8px}\n#deriv-status{color:#8b949e;font-size:13px;margin:6px 0 10px}\n#deriv-rows td{font-variant-numeric:tabular-nums}
+h1{font-size:20px;margin:4px 0}
+button{background:#238636;color:white;border:0;border-radius:8px;padding:10px 14px;font-weight:650;margin:12px 0;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.panel{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:12px;margin:16px 0}
+.panel h2{font-size:16px;margin:0 0 8px}
+#deriv-status{color:#8b949e;font-size:13px;margin:6px 0 10px}
+#deriv-rows td{font-variant-numeric:tabular-nums}
 .sub{color:#8b949e;font-size:13px}
 .cards{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
 .card{background:#161b22;border-radius:10px;padding:12px}
@@ -22,7 +28,9 @@ th{color:#8b949e;font-weight:500}
 </head>
 <body><main>
 <h1>PlanB trades (DEMO)</h1>
-<div class="sub" id="upd">Loading…</div>\n<button id="refresh" type="button">Refresh from Deriv</button>\n<section class="panel"><h2>Live Deriv demo account</h2><div id="deriv-status">Loading latest Deriv check…</div><div class="cards"><div class="card">Current Deriv balance<b id="deriv-bal">–</b></div><div class="card">Last checked<b id="deriv-time">–</b></div></div><table><thead><tr><th>Trade time</th><th>Market</th><th>Profit</th><th>Contract</th></tr></thead><tbody id="deriv-rows"></tbody></table></section>
+<div class="sub" id="upd">Loading…</div>
+<button id="refresh" type="button">Refresh from Deriv</button>
+<section class="panel"><h2>Live Deriv demo account</h2><div id="deriv-status">Loading latest Deriv check…</div><div class="cards"><div class="card">Current Deriv balance<b id="deriv-bal">–</b></div><div class="card">Last checked<b id="deriv-time">–</b></div></div><table><thead><tr><th>Trade time</th><th>Market</th><th>Profit</th><th>Contract</th></tr></thead><tbody id="deriv-rows"></tbody></table></section>
 <div class="cards">
 <div class="card">Result<b id="pl">–</b></div>
 <div class="card">Demo balance<b id="bal">–</b></div>
@@ -32,7 +40,8 @@ th{color:#8b949e;font-weight:500}
 <table><thead><tr><th>Time</th><th>Market</th><th>Profit</th><th>Balance</th></tr></thead><tbody id="rows"></tbody></table>
 </main>
 <script>
-const URL_="https://raw.githubusercontent.com/knockout1021/PlanB/dashboard-data/trades.json";\nconst DERIV_URL="https://raw.githubusercontent.com/knockout1021/PlanB/dashboard-data/deriv-live.json";
+const URL_="https://raw.githubusercontent.com/knockout1021/PlanB/dashboard-data/trades.json";
+const DERIV_URL="https://raw.githubusercontent.com/knockout1021/PlanB/dashboard-data/deriv-live.json";
 const $=id=>document.getElementById(id);
 const when=s=>new Date(s.replace(" ","T")+"Z").toLocaleString([], {day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 const money=n=>(n<0?"-$":"+$")+Math.abs(n).toFixed(2);
