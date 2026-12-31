@@ -2,7 +2,7 @@
 
 Scans Volatility 50 Index ticks every few seconds. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. A one-hour cooldown
+the empirical non-match rate is at least MIN_CONFIDENCE. Trading runs 3 minutes, rests 5; a 55-second cooldown
 after each completed trade prevents more than one trade per cooldown. It
 only connects to the demo account and reads the real Deriv demo balance.
 """
@@ -20,7 +20,9 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 3600
+TRADE_COOLDOWN = 55
+TRADE_SECONDS = 180  # trade for 3 minutes
+REST_SECONDS = 300   # then rest for 5 minutes
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
 SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
@@ -128,7 +130,15 @@ async def main():
     recent = []
     last_trade_completed = 0.0
 
+    cycle_origin = time.monotonic()
+
     while True:
+        position = (time.monotonic() - cycle_origin) % (TRADE_SECONDS + REST_SECONDS)
+        if position >= TRADE_SECONDS:
+            wait = TRADE_SECONDS + REST_SECONDS - position
+            log.info("RESTING for %.0fs before the next 3-minute trading window.", wait)
+            await asyncio.sleep(wait)
+            continue
         cycle_started = time.monotonic()
         try:
             async with websockets.connect(bot.socket_url()) as ws:
@@ -169,7 +179,7 @@ async def main():
                             since_last = time.monotonic() - last_trade_completed
                             if last_trade_completed and since_last < TRADE_COOLDOWN:
                                 log.info(
-                                    "SKIP TRADE: global 1-hour trade cooldown has %.1fs remaining.",
+                                    "SKIP TRADE: trade cooldown has %.1fs remaining.",
                                     TRADE_COOLDOWN - since_last,
                                 )
                             else:
