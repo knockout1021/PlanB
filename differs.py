@@ -123,6 +123,172 @@ def last_trade_time():
         return 0.0
 
 
+
+# US stock indices use Rise/Fall digital options (CALL/PUT), not Digit Differs.
+US_INDEX_NAMES = tuple(x.strip() for x in os.environ.get(
+    "US_INDEXES", "US SP 500,US Tech 100,Wall Street 30"
+).split(",") if x.strip())
+US_DURATION_MINUTES = max(1, int(os.environ.get("US_DURATION_MINUTES", "5")))
+US_MIN_ADX = Decimal(os.environ.get("US_MIN_ADX", "16"))
+US_SETTLE_TIMEOUT = US_DURATION_MINUTES * 60 + 90
+
+
+def normalise_market_name(value):
+    return "".join(ch.lower() for ch in str(value) if ch.isalnum())
+
+
+def duration_seconds(value):
+    if not value:
+        return None
+    raw = str(value).strip().lower()
+    try:
+        amount = float(raw[:-1])
+    except (TypeError, ValueError):
+        return None
+    scale = {"s": 1, "m": 60, "h": 3600, "d": 86400}.get(raw[-1:])
+    return amount * scale if scale else None
+
+
+async def discover_us_markets(api):
+    """Resolve Deriv symbol codes and verify CALL/PUT + configured expiry."""
+    rows = (await api.call({"active_symbols": "full"})).get("active_symbols", [])
+    aliases = {
+        "ussp500": {"ussp500", "us500"},
+        "ustech100": {"ustech100", "us100"},
+        "wallstreet30": {"wallstreet30", "us30"},
+    }
+    wanted = {normalise_market_name(name): name for name in US_INDEX_NAMES}
+    found = {}
+    for row in rows:
+        label = (row.get("underlying_symbol_name") or row.get("display_name")
+                 or row.get("symbol") or "")
+        key = normalise_market_name(label)
+        canonical = next((name for name, keys in aliases.items()
+                          if key in keys or key == name), None)
+        requested = wanted.get(canonical) if canonical else None
+        if not requested or requested in found:
+            continue
+        symbol = row.get("underlying_symbol") or row.get("symbol")
+        if not symbol:
+            continue
+        try:
+            available = (await api.call({"contracts_for": symbol})
+                         ).get("contracts_for", {}).get("available", [])
+            valid = {}
+            for contract in available:
+                kind = contract.get("contract_type")
+                if kind not in ("CALL", "PUT"):
+                    continue
+                low = duration_seconds(contract.get("min_contract_duration"))
+                high = duration_seconds(contract.get("max_contract_duration"))
+                expiry = US_DURATION_MINUTES * 60
+                if low is not None and expiry < low:
+                    continue
+                if high is not None and expiry > high:
+                    continue
+                valid[kind] = True
+            if valid.get("CALL") and valid.get("PUT"):
+                found[requested] = symbol
+                log.info("US OPTIONS READY name=%s symbol=%s contracts=CALL/PUT expiry=%dm",
+                         requested, symbol, US_DURATION_MINUTES)
+            else:
+                log.warning("US index skipped name=%s symbol=%s: CALL/PUT %dm not both available",
+                            requested, symbol, US_DURATION_MINUTES)
+        except Exception as exc:
+            log.warning("US index check failed name=%s symbol=%s error=%s",
+                        requested, symbol, exc)
+    for name in US_INDEX_NAMES:
+        if name not in found:
+            log.warning("US index unavailable on this demo account: %s", name)
+    return [(name, found[name]) for name in US_INDEX_NAMES if name in found]
+
+
+async def get_us_signal(api, symbol, now):
+    """Reuse PlanB's closed-candle EMA/RSI/ADX signal for directional CALL/PUT."""
+    previous = bot.SYMBOL
+    bot.SYMBOL = symbol
+    try:
+        m5 = await bot.candles(api, 300, now)
+        m15 = await bot.candles(api, 900, now)
+    finally:
+        bot.SYMBOL = previous
+    if len(m5) < 300 or len(m15) < bot.TSLOW + 5:
+        return None
+    if now - (int(m5[-1]["epoch"]) + 300) > 900:
+        return None
+    side, info = bot.signal(m5, m15)
+    if side == "MULTUP":
+        return "CALL", info
+    if side == "MULTDOWN":
+        return "PUT", info
+    return None
+
+
+async def execute_us_trade(api, market, contract_type, currency):
+    proposal = (await api.call({
+        "proposal": 1, "basis": "stake", "amount": float(STAKE),
+        "currency": currency, "contract_type": contract_type,
+        "underlying_symbol": market, "duration": US_DURATION_MINUTES,
+        "duration_unit": "m",
+    }))["proposal"]
+    bought = (await api.call({"buy": proposal["id"], "price": float(STAKE)}))["buy"]
+    contract_id = bought["contract_id"]
+    log.info("OPENED DEMO contract=%s market=%s direction=%s expiry=%dm stake=%s %s",
+             contract_id, market, contract_type, US_DURATION_MINUTES, STAKE, currency)
+    deadline = time.monotonic() + US_SETTLE_TIMEOUT
+    while time.monotonic() < deadline:
+        await asyncio.sleep(2)
+        contract = (await api.call({
+            "proposal_open_contract": 1, "contract_id": contract_id,
+        }))["proposal_open_contract"]
+        if contract.get("is_sold"):
+            return contract_id, Decimal(str(contract.get("profit", "0")))
+    raise RuntimeError(f"US options contract {contract_id} did not settle in time")
+
+
+async def us_fallback_trade(api, us_markets):
+    """Try US indices when no synthetic market meets the existing threshold."""
+    if not us_markets:
+        return
+    now = int((await api.call({"time": 1}))["time"])
+    candidates = []
+    for name, symbol in us_markets:
+        try:
+            result = await get_us_signal(api, symbol, now)
+            if result:
+                direction, info = result
+                if Decimal(str(info["adx"])) >= US_MIN_ADX:
+                    score = float(info["adx"]) + abs(float(info["rsi"]) - 50.0) * 0.1
+                    candidates.append((score, name, symbol, direction, info))
+                else:
+                    log.info("US signal rejected name=%s ADX=%.1f below %.1f",
+                             name, info["adx"], US_MIN_ADX)
+            else:
+                log.info("US scan name=%s: no fresh directional signal", name)
+        except Exception as exc:
+            log.warning("US scan failed name=%s error=%s", name, exc)
+    if not candidates:
+        return
+    score, name, symbol, direction, info = max(candidates, key=lambda item: item[0])
+    log.info("US INDEX COMPETITION winner=%s symbol=%s direction=%s rank_score=%.1f RSI=%.1f ADX=%.1f",
+             name, symbol, direction, score, info["rsi"], info["adx"])
+    wait = TRADE_COOLDOWN - (time.time() - last_trade_time())
+    if wait > 0:
+        log.info("SKIP US TRADE: resting, next trade in %.0fs.", wait)
+        return
+    before, currency = await read_balance(api)
+    if before < STAKE:
+        log.warning("DEMO balance %s %s is below stake %s; skipping US trade.",
+                    before, currency, STAKE)
+        return
+    with open(LAST_TRADE_FILE, "w") as f:
+        f.write(str(time.time()))
+    contract_id, profit = await execute_us_trade(api, symbol, direction, currency)
+    after, _ = await read_balance(api)
+    log.info("SETTLED DEMO contract=%s market=%s direction=%s profit=%+.2f %s balance_before=%s balance_after=%s",
+             contract_id, name, direction, profit, currency, before, after)
+
+
 async def main():
     import websockets
 
@@ -142,6 +308,11 @@ async def main():
         try:
             async with websockets.connect(bot.socket_url()) as ws:
                 api = bot.Deriv(ws)
+                try:
+                    us_markets = await discover_us_markets(api)
+                except Exception as exc:
+                    us_markets = []
+                    log.warning("US index discovery failed; synthetic markets remain active: %s", exc)
                 before, currency = await read_balance(api)
                 if before < STAKE:
                     log.warning("DEMO balance %s %s is below stake %s; skipping cycle.",
@@ -155,7 +326,8 @@ async def main():
                         except Exception as exc:
                             log.warning("Market scan failed market=%s error=%s", market, exc)
                     if not ranked:
-                        log.warning("No market produced a usable signal this cycle.")
+                        log.warning("No synthetic market produced a usable signal; checking US indices.")
+                        await us_fallback_trade(api, us_markets)
                     else:
                         confidence, window, market, digit = max(
                             ranked, key=lambda item: (item[0], item[1])
@@ -171,9 +343,10 @@ async def main():
                         )
                         if confidence < MIN_CONFIDENCE:
                             log.info(
-                                "SKIP TRADE: best market signal %.1f%% is below %.1f%% threshold.",
+                                "SKIP SYNTHETIC TRADE: best signal %.1f%% is below %.1f%% threshold; checking US indices.",
                                 confidence, MIN_CONFIDENCE,
                             )
+                            await us_fallback_trade(api, us_markets)
                         else:
                             wait = TRADE_COOLDOWN - (time.time() - last_trade_time())
                             if wait > 0:
