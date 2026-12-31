@@ -1,9 +1,10 @@
-"""Demo-only Deriv Rise/Fall runner (file name kept so deployment is unchanged).
+"""Demo-only Deriv Digit Differs runner.
 
-Signal: share of the last SIGNAL_MOVES tick moves that went the same way. When
-it is at least MIN_CONFIDENCE, bet the direction continues for DURATION ticks.
-The share describes the past; it is not the chance of winning. 60-second
-cooldown after each trade. Demo account only.
+Scans Volatility 50 Index ticks every few seconds. It selects the most
+frequent recent final digit as the digit to differ from, but only buys when
+the empirical non-match rate is at least MIN_CONFIDENCE. A one-hour cooldown
+after each completed trade prevents more than one trade per cooldown. It
+only connects to the demo account and reads the real Deriv demo balance.
 """
 import asyncio
 import logging
@@ -19,24 +20,19 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 60
+TRADE_COOLDOWN = 3600
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
-SETTLE_TIMEOUT = 45
-SIGNAL_MOVES = 10
-DURATION = 5
+SETTLE_TIMEOUT = 35
 log = logging.getLogger("differs")
 
 
-def signal(prices):
-    """Return (contract_type, percent) for the dominant direction of recent moves."""
-    recent = [float(p) for p in prices[-(SIGNAL_MOVES + 1):]]
-    ups = sum(b > a for a, b in zip(recent, recent[1:]))
-    downs = sum(b < a for a, b in zip(recent, recent[1:]))
-    side, count = ("CALL", ups) if ups >= downs else ("PUT", downs)
-    return side, Decimal(count * 100) / Decimal(SIGNAL_MOVES)
+def final_digit(value, pip_size):
+    """Return the last decimal digit of a quote, keeping trailing zeros."""
+    return int(f"{float(value):.{int(pip_size)}f}"[-1])
 
 
 async def scan(api, market):
+    """Run a small competition of rolling-window candidates from one tick snapshot."""
     result = await api.call({
         "ticks_history": market,
         "count": SCAN_TICKS,
@@ -44,10 +40,39 @@ async def scan(api, market):
         "style": "ticks",
     })
     prices = result.get("history", {}).get("prices", [])
-    if len(prices) <= SIGNAL_MOVES:
+    pip_size = result["pip_size"]
+    if len(prices) < 30:
         raise RuntimeError(f"Not enough recent ticks to scan {market}")
-    side, confidence = signal(prices)
-    return side, confidence, SIGNAL_MOVES
+
+    # Each window is a competing candidate strategy. The largest window is
+    # capped by the available snapshot; each candidate chooses its most common
+    # final digit and scores the historical non-match frequency.
+    windows = sorted({n for n in (30, 50, 75, 100, 150, 200)
+                      if n <= len(prices)})
+    candidates = []
+    for window in windows:
+        sample = prices[-window:]
+        counts = Counter(final_digit(price, pip_size) for price in sample)
+        highest = max(counts.values())
+        digit = min(d for d, count in counts.items() if count == highest)
+        confidence = (Decimal(window - counts[digit]) / Decimal(window)) * Decimal(100)
+        candidates.append((confidence, window, digit, counts[digit]))
+
+    # Highest empirical score wins; ties prefer the larger sample to reduce
+    # sensitivity to a tiny window. This is a ranking heuristic, not a forecast.
+    confidence, window, digit, matching_count = max(
+        candidates, key=lambda item: (item[0], item[1])
+    )
+    board = " | ".join(
+        f"{size}t:D{candidate_digit}={score:.1f}%"
+        for score, size, candidate_digit, _ in candidates
+    )
+    log.info(
+        "SIGNAL CANDIDATES market=%s candidates=%d [%s] winner=D%d "
+        "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
+        market, len(candidates), board, digit, window, confidence, MIN_CONFIDENCE,
+    )
+    return digit, confidence, window
 
 
 async def read_balance(api):
@@ -55,24 +80,25 @@ async def read_balance(api):
     return Decimal(str(data["balance"])), data["currency"]
 
 
-async def execute_trade(api, market, side, currency):
+async def execute_trade(api, market, digit, currency):
     proposal = (await api.call({
         "proposal": 1,
         "basis": "stake",
         "amount": float(STAKE),
         "currency": currency,
-        "contract_type": side,
+        "contract_type": "DIGITDIFF",
         "underlying_symbol": market,
-        "duration": DURATION,
+        "duration": 1,
         "duration_unit": "t",
+        "barrier": str(digit),
     }))["proposal"]
     bought = (await api.call({
         "buy": proposal["id"],
         "price": float(STAKE),
     }))["buy"]
     contract_id = bought["contract_id"]
-    log.info("OPENED DEMO contract=%s market=%s side=%s stake=%s %s",
-             contract_id, market, side, STAKE, currency)
+    log.info("OPENED DEMO contract=%s market=%s target=DIFFERS %d stake=%s %s",
+             contract_id, market, digit, STAKE, currency)
 
     deadline = time.monotonic() + SETTLE_TIMEOUT
     while time.monotonic() < deadline:
@@ -115,24 +141,24 @@ async def main():
                     ranked = []
                     for market in MARKETS:
                         try:
-                            side, confidence, window = await scan(api, market)
-                            ranked.append((confidence, window, market, side))
+                            digit, confidence, window = await scan(api, market)
+                            ranked.append((confidence, window, market, digit))
                         except Exception as exc:
                             log.warning("Market scan failed market=%s error=%s", market, exc)
                     if not ranked:
                         log.warning("No market produced a usable signal this cycle.")
                     else:
-                        confidence, window, market, side = max(
+                        confidence, window, market, digit = max(
                             ranked, key=lambda item: (item[0], item[1])
                         )
                         board = " | ".join(
-                            f"{m}:{d}={score:.1f}%/{w}t"
+                            f"{m}:D{d}={score:.1f}%/{w}t"
                             for score, w, m, d in ranked
                         )
                         log.info(
-                            "MARKET COMPETITION [%s] WINNER=%s %s "
+                            "MARKET COMPETITION [%s] WINNER=%s DIFFERS %d "
                             "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
-                            board, market, side, window, confidence, MIN_CONFIDENCE,
+                            board, market, digit, window, confidence, MIN_CONFIDENCE,
                         )
                         if confidence < MIN_CONFIDENCE:
                             log.info(
@@ -143,14 +169,14 @@ async def main():
                             since_last = time.monotonic() - last_trade_completed
                             if last_trade_completed and since_last < TRADE_COOLDOWN:
                                 log.info(
-                                    "SKIP TRADE: global 60-second trade cooldown has %.1fs remaining.",
+                                    "SKIP TRADE: global 1-hour trade cooldown has %.1fs remaining.",
                                     TRADE_COOLDOWN - since_last,
                                 )
                             else:
                                 before, currency = await read_balance(api)
                                 if before >= STAKE:
                                     contract_id, profit = await execute_trade(
-                                        api, market, side, currency
+                                        api, market, digit, currency
                                     )
                                     after, _ = await read_balance(api)
                                     last_trade_completed = time.monotonic()
@@ -161,7 +187,7 @@ async def main():
                                     else:
                                         losses += 1
                                     win_rate = (wins / trades * 100) if trades else 0
-                                    recent.append((contract_id, market, side, profit, after))
+                                    recent.append((contract_id, market, digit, profit, after))
                                     recent = recent[-10:]
                                     log.info(
                                         "SETTLED DEMO contract=%s market=%s profit=%+.2f %s balance_before=%s "
@@ -171,7 +197,7 @@ async def main():
                                     )
                                     log.info("RECENT DEMO TRADES %s",
                                              " | ".join(
-                                                 f"{cid}:{m}:{d}:{p:+.2f}:bal={bal}"
+                                                 f"{cid}:{m}:D{d}:{p:+.2f}:bal={bal}"
                                                  for cid, m, d, p, bal in recent
                                              ))
                                 else:
