@@ -29,7 +29,7 @@ SETTLE_TIMEOUT = 35
 # it back. Capped, because each step is about 18 times the one before.
 RECOVERY_STEPS = 2
 RECOVERY_WAIT = 3 * 60  # after a loss, wait this long, then recover
-RECOVERY_MIN_CONFIDENCE = Decimal("88")
+RECOVERY_MIN_CONFIDENCE = Decimal("89")  # 90 almost never occurs
 RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
 log = logging.getLogger("differs")
 
