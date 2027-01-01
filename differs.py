@@ -29,6 +29,10 @@ SETTLE_TIMEOUT = 35
 # it back. Capped, because each step is about 18 times the one before.
 RECOVERY_STEPS = 2
 RECOVERY_WAIT = 60  # after a loss, wait one minute before recovery
+# After every loss the bot stops completely (no connection for scanning, no trades)
+# and runs one service check. Saved on disk so a restart cannot cut the break short.
+LOSS_PAUSE = 5 * 60
+PAUSE_FILE = os.environ.get("PAUSE_FILE", "pause_until.txt")
 RECOVERY_MIN_CONFIDENCE = Decimal("89")  # 90 almost never occurs
 RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
 log = logging.getLogger("differs")
@@ -177,6 +181,32 @@ def last_trade_time():
     except (OSError, ValueError):
         return 0.0
 
+
+
+def pause_left():
+    try:
+        with open(PAUSE_FILE) as f:
+            return max(0.0, float(f.read()) - time.time())
+    except (OSError, ValueError):
+        return 0.0
+
+
+def set_pause(seconds):
+    with open(PAUSE_FILE, "w") as f:
+        f.write(str(time.time() + seconds))
+
+
+async def service_break(websockets, left):
+    """One connection and balance check, then stay idle for the rest of the break."""
+    log.info("SERVICE BREAK after a loss: no scanning or trading for %.0fs.", left)
+    try:
+        async with websockets.connect(bot.socket_url()) as ws:
+            balance, currency = await read_balance(bot.Deriv(ws))
+        log.info("SERVICE CHECK OK: connected to Deriv demo, balance %s %s.", balance, currency)
+    except Exception as exc:
+        log.warning("SERVICE CHECK FAILED: %s", exc)
+    await asyncio.sleep(pause_left())
+    log.info("SERVICE BREAK over: scanning again.")
 
 
 # US stock indices use Rise/Fall digital options (CALL/PUT), not Digit Differs.
@@ -346,7 +376,9 @@ async def us_fallback_trade(api, us_markets):
         return
     with open(LAST_TRADE_FILE, "w") as f:
         f.write(str(time.time()))
+    set_pause(US_SETTLE_TIMEOUT + LOSS_PAUSE)
     contract_id, profit = await execute_us_trade(api, symbol, direction, currency)
+    set_pause(0 if profit > 0 else LOSS_PAUSE)
     after, _ = await read_balance(api)
     log.info("SETTLED DEMO contract=%s market=%s direction=%s profit=%+.2f %s balance_before=%s balance_after=%s",
              contract_id, name, direction, profit, currency, before, after)
@@ -368,6 +400,10 @@ async def main():
 
     while True:
         cycle_started = time.monotonic()
+        left = pause_left()
+        if left > 0:
+            await service_break(websockets, left)
+            continue
         try:
             async with websockets.connect(bot.socket_url()) as ws:
                 api = bot.Deriv(ws)
@@ -430,6 +466,8 @@ async def main():
                                         f.write(str(time.time()))
                                     # Reset first: an unknown result must not repeat a big stake.
                                     save_recovery(0, Decimal("0"))
+                                    # Assume a loss until the result is known.
+                                    set_pause(SETTLE_TIMEOUT + LOSS_PAUSE)
                                     if step:
                                         log.info("RECOVERY step %d of %d: stake=%s to win back %s",
                                                  step, RECOVERY_STEPS, stake, lost)
@@ -437,6 +475,7 @@ async def main():
                                         api, market, digit, currency, stake
                                     )
                                     save_recovery(*next_recovery(step, lost, stake, profit))
+                                    set_pause(0 if profit > 0 else LOSS_PAUSE)
                                     after, _ = await read_balance(api)
                                     trades += 1
                                     session_pl += profit
