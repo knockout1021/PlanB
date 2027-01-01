@@ -1,0 +1,51 @@
+name: Set minimum signal
+
+on:
+  workflow_dispatch:
+    inputs:
+      signal:
+        description: Minimum signal (%) for normal demo trades
+        type: choice
+        options: ['86', '87', '88', '89']
+        default: '88'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-dashboard
+  cancel-in-progress: false
+
+jobs:
+  set:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Save the choice on Altare
+        env:
+          SIGNAL: ${{ inputs.signal }}
+          ALTARE_HOST: ${{ secrets.ALTARE_HOST }}
+          ALTARE_PORT: ${{ secrets.ALTARE_PORT }}
+          ALTARE_USER: ${{ secrets.ALTARE_USER }}
+          SSHPASS: ${{ secrets.ALTARE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          case "$SIGNAL" in 86|87|88|89) ;; *) echo "Choose 86 to 89"; exit 1 ;; esac
+          command -v sshpass >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq sshpass; }
+          mkdir -p "$HOME/.ssh"
+          ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
+          sshpass -e ssh -p "$ALTARE_PORT" -o StrictHostKeyChecking=yes "$ALTARE_USER@$ALTARE_HOST" "echo $SIGNAL > /opt/planb/min_signal.txt"
+      - name: Show the choice on the trade page
+        env:
+          SIGNAL: ${{ inputs.signal }}
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch dashboard-data "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+          cd data
+          echo "{\"min\": $SIGNAL}" > setting.json
+          git config user.name dashboard
+          git config user.email actions@users.noreply.github.com
+          git add setting.json
+          git diff --cached --quiet || git commit -qm "Set minimum signal to $SIGNAL"
+          git push -q origin dashboard-data
