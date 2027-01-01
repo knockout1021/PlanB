@@ -88,11 +88,11 @@ async def read_balance(api):
     return Decimal(str(data["balance"])), data["currency"]
 
 
-# Chosen with the "Set minimum signal" workflow; read before every decision.
-SIGNAL_FILE = os.environ.get("SIGNAL_FILE", "min_signal.txt")
+# Recovery signal chosen on the trade page; read before every decision.
+SIGNAL_FILE = os.environ.get("SIGNAL_FILE", "recovery_signal.txt")
 
 
-def chosen_min():
+def chosen_recovery():
     try:
         with open(SIGNAL_FILE) as f:
             value = f.read().strip()
@@ -100,7 +100,7 @@ def chosen_min():
             return Decimal(value)
     except OSError:
         pass
-    return MIN_CONFIDENCE
+    return RECOVERY_MIN_CONFIDENCE
 
 
 def load_recovery():
@@ -395,7 +395,8 @@ async def main():
                         confidence, window, market, digit = max(
                             ranked, key=lambda item: (item[0], item[1])
                         )
-                        minimum = chosen_min()
+                        recovering = load_recovery()[0] > 0
+                        minimum = chosen_recovery() if recovering else MIN_CONFIDENCE
                         board = " | ".join(
                             f"{m}:D{d}={score:.1f}%/{w}t"
                             for score, w, m, d in ranked
@@ -405,10 +406,9 @@ async def main():
                             "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
                             board, market, digit, window, confidence, minimum,
                         )
-                        recovering = load_recovery()[0] > 0
-                        if recovering and confidence < RECOVERY_MIN_CONFIDENCE:
+                        if recovering and confidence < minimum:
                             log.info("RECOVERY waiting for a %.0f%% signal, best is %.1f%%.",
-                                     RECOVERY_MIN_CONFIDENCE, confidence)
+                                     minimum, confidence)
                         elif confidence < minimum:
                             log.info(
                                 "SKIP SYNTHETIC TRADE: best signal %.1f%% is below %.1f%% threshold; checking US indices.",

@@ -1,7 +1,7 @@
 const crypto = require("crypto");
 const hash = v => crypto.createHash("sha256").update(String(v)).digest();
 
-// Changes the demo bot's minimum signal by running the "Set minimum signal" workflow.
+// Changes the demo bot's recovery signal by running the "Set recovery signal" workflow.
 module.exports = async function handler(req, res) {
   const reply = (status, body) => {
     res.statusCode = status;
