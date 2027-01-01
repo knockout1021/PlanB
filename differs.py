@@ -20,7 +20,7 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 8 * 60  # one trade every 8 minutes; scanning never stops
+TRADE_COOLDOWN = 60  # at most one new trade per minute; scanning never stops
 # Saved on disk so a restart does not add an extra trade.
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
@@ -28,7 +28,7 @@ SETTLE_TIMEOUT = 35
 # Loss recovery (demo only): after a Differs loss, the next stake is sized to win
 # it back. Capped, because each step is about 18 times the one before.
 RECOVERY_STEPS = 2
-RECOVERY_WAIT = 3 * 60  # after a loss, wait this long, then recover
+RECOVERY_WAIT = 60  # after a loss, wait one minute before recovery
 RECOVERY_MIN_CONFIDENCE = Decimal("89")  # 90 almost never occurs
 RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
 log = logging.getLogger("differs")
