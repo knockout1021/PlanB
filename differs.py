@@ -28,6 +28,8 @@ SETTLE_TIMEOUT = 35
 # Loss recovery (demo only): after a Differs loss, the next stake is sized to win
 # it back. Capped, because each step is about 18 times the one before.
 RECOVERY_STEPS = 2
+RECOVERY_WAIT = 3 * 60  # after a loss, wait this long, then recover
+RECOVERY_MIN_CONFIDENCE = Decimal("88")
 RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
 log = logging.getLogger("differs")
 
@@ -387,14 +389,19 @@ async def main():
                             "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
                             board, market, digit, window, confidence, MIN_CONFIDENCE,
                         )
-                        if confidence < MIN_CONFIDENCE:
+                        recovering = load_recovery()[0] > 0
+                        if recovering and confidence < RECOVERY_MIN_CONFIDENCE:
+                            log.info("RECOVERY waiting for a %.0f%% signal, best is %.1f%%.",
+                                     RECOVERY_MIN_CONFIDENCE, confidence)
+                        elif confidence < MIN_CONFIDENCE:
                             log.info(
                                 "SKIP SYNTHETIC TRADE: best signal %.1f%% is below %.1f%% threshold; checking US indices.",
                                 confidence, MIN_CONFIDENCE,
                             )
                             await us_fallback_trade(api, us_markets)
                         else:
-                            wait = TRADE_COOLDOWN - (time.time() - last_trade_time())
+                            cooldown = RECOVERY_WAIT if recovering else TRADE_COOLDOWN
+                            wait = cooldown - (time.time() - last_trade_time())
                             if wait > 0:
                                 log.info("SKIP TRADE: resting, next trade in %.0fs.", wait)
                             else:
