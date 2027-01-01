@@ -134,6 +134,12 @@ async function readDerivDemo() {
       account_id: accountId,
       current_balance: balance.balance ?? null,
       currency: balance.currency || "USD",
+      latest_trade: rows[0] ? {
+        time: rows[0].sell_time || rows[0].purchase_time || rows[0].transaction_time,
+        profit: rows[0].profit == null
+          ? Number((Number(rows[0].sell_price) - Number(rows[0].buy_price)).toFixed(2))
+          : Number(rows[0].profit)
+      } : null,
       trades_before_latest: previous,
       checked_at: Date.now() / 1000,
       status: rows.length ? "Live Deriv demo history loaded." : "No settled trade found in Deriv profit history."

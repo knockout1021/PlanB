@@ -34,6 +34,12 @@ th{color:#8b949e;font-weight:500}
 <div class="sub" id="upd">Loading…</div>
 <button id="refresh" type="button">Refresh from Deriv</button>
 <section class="panel"><h2>Live Deriv demo account</h2><div id="deriv-status">Loading latest Deriv check…</div><div class="cards"><div class="card">Current Deriv balance<b id="deriv-bal">–</b></div><div class="card">Last checked<b id="deriv-time">–</b></div></div><table><thead><tr><th>Trade time</th><th>Market</th><th>Profit</th><th>Contract</th></tr></thead><tbody id="deriv-rows"></tbody></table></section>
+<section class="panel"><h2>Next trade</h2>
+<div id="next" style="font-size:20px;font-weight:700">Checking…</div>
+<div class="sub" id="nextwhy"></div></section>
+<section class="panel"><h2>Status log</h2>
+<div class="sub">Signal checks made by this page while it is open, using the bot's rule. This is not the bot's own log.</div>
+<div id="log" style="max-height:220px;overflow:auto;font-size:13px;margin-top:8px"></div></section>
 <div class="tabs" id="tabs">
 <button type="button" data-v="day" aria-pressed="false">Daily</button>
 <button type="button" data-v="week" aria-pressed="false">Weekly</button>
@@ -116,6 +122,7 @@ async function load(){
 }
 
 function renderDeriv(d){
+  if(d.latest_trade) window.liveLast=d.latest_trade;
   window.lastDerivChecked=Number(d.checked_at)||0;
   $("deriv-bal").textContent=d.current_balance==null?"–":(d.currency||"USD")+" "+Number(d.current_balance).toFixed(2);
   $("deriv-time").textContent=d.checked_at?new Date(Number(d.checked_at)*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
@@ -149,7 +156,73 @@ $("refresh").addEventListener("click",async()=>{
   }catch(e){$("deriv-status").textContent="Refresh failed: "+e.message;}
   finally{b.disabled=false;b.textContent="Refresh from Deriv";}
 });
-load();loadDeriv();setInterval(load,10000);
+// Same settings as the bot (differs.py and the deploy workflow).
+const RULE={normal:{need:88,wait:480}, recovery:{need:89,wait:180}};
+const PUBLIC_WS="wss://api.derivws.com/trading/v1/options/ws/public";
+let signalNow=null;
+function bestSignal(prices,pip){
+  const digits=prices.map(p=>Number(Number(p).toFixed(pip).slice(-1)));
+  let best=null;
+  for(const w of [30,50,75,100]){
+    const s=digits.slice(-w); if(s.length<30) continue;
+    const c=Array(10).fill(0); s.forEach(d=>c[d]++);
+    const top=Math.max(...c), conf=100*(s.length-top)/s.length;
+    if(!best||conf>best.conf||(conf===best.conf&&w>best.w)) best={conf,w,digit:c.indexOf(top)};
+  }
+  return best;
+}
+function readSignal(){
+  return new Promise((resolve,reject)=>{
+    const ws=new WebSocket(PUBLIC_WS);
+    const timer=setTimeout(()=>{ws.close();reject(new Error("timed out"));},8000);
+    ws.onopen=()=>ws.send(JSON.stringify({ticks_history:"R_75",count:100,end:"latest",style:"ticks"}));
+    ws.onerror=()=>{clearTimeout(timer);reject(new Error("no connection"));};
+    ws.onmessage=e=>{clearTimeout(timer);ws.close();
+      const r=JSON.parse(e.data);
+      if(r.error) reject(new Error(r.error.message)); else resolve(bestSignal(r.history.prices,r.pip_size));};
+  });
+}
+function lastTrade(){
+  const found=[];
+  if(window.liveLast) found.push({t:Number(window.liveLast.time)*1000,profit:Number(window.liveLast.profit)});
+  const t=data&&data.trades[0];
+  if(t) found.push({t:Date.parse(t.time.replace(" ","T")+"Z"),profit:t.profit});
+  return found.sort((a,b)=>b.t-a.t)[0];
+}
+const clock=ms=>new Date(ms).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+function plan(){
+  const last=lastTrade();
+  // A loss bigger than $10 is the last recovery step, after which the bot starts over.
+  const recovering=!!last&&last.profit<0&&last.profit>-10;
+  const rule=recovering?RULE.recovery:RULE.normal;
+  return {last,recovering,rule,due:last?last.t+rule.wait*1000:0};
+}
+function drawNext(){
+  const {last,recovering,rule,due}=plan();
+  if(!last){$("next").textContent="Waiting for trade data…";return;}
+  const left=Math.ceil((due-Date.now())/1000);
+  if(left>0) $("next").textContent="Not before "+clock(due)+" (in "+Math.floor(left/60)+"m "+String(left%60).padStart(2,"0")+"s)";
+  else if(signalNow&&signalNow.conf>=rule.need) $("next").textContent="Due now: signal is high enough";
+  else $("next").textContent="Waiting for a signal of "+rule.need+"% or higher";
+  $("nextwhy").textContent=(recovering?"Recovering the last loss. ":"")+"Needs "+rule.need+"% or higher. Last trade seen: "+clock(last.t)+(window.liveLast?"":" (copied data, may be old)")+".";
+}
+function addLog(text){
+  const line=document.createElement("div"); line.textContent=clock(Date.now())+"  "+text;
+  $("log").prepend(line);
+  while($("log").children.length>200) $("log").lastChild.remove();
+}
+async function checkSignal(){
+  try{
+    signalNow=await readSignal();
+    const {rule,due,recovering}=plan(), s="best "+signalNow.conf.toFixed(1)+"% (differs "+signalNow.digit+")";
+    if(signalNow.conf<rule.need) addLog("No signal: "+s+", needs "+rule.need+"%"+(recovering?" to recover":""));
+    else if(Date.now()<due) addLog("Signal found: "+s+", but resting until "+clock(due));
+    else addLog("Signal found: "+s+", bot can trade");
+  }catch(e){signalNow=null;addLog("Could not check the signal: "+e.message);}
+  drawNext();
+}
+load();loadDeriv().then(checkSignal);
+setInterval(load,10000);setInterval(checkSignal,10000);setInterval(loadDeriv,60000);setInterval(drawNext,1000);
 
 </script>
 </body></html>
