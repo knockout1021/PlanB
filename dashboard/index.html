@@ -157,7 +157,7 @@ $("refresh").addEventListener("click",async()=>{
   finally{b.disabled=false;b.textContent="Refresh from Deriv";}
 });
 // Same settings as the bot (differs.py and the deploy workflow).
-const RULE={normal:{need:88,wait:480}, recovery:{need:89,wait:180}};
+const RULE={normal:{need:88,wait:60}, recovery:{need:89,wait:60}};
 const PUBLIC_WS="wss://api.derivws.com/trading/v1/options/ws/public";
 let signalNow=null;
 function bestSignal(prices,pip){
