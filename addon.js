@@ -1,10 +1,10 @@
 (()=>{
 const box=document.createElement("div");
-box.innerHTML='<section class="panel"><b>Next trade</b><div id="nx" style="font-size:20px;font-weight:700;margin:6px 0">Checking…</div><div class="sub" id="nxwhy"></div><div id="odds" style="margin-top:8px;font-weight:700"></div></section><section class="panel"><b>Recovery signal</b><div id="cur" style="margin:6px 0">Loading…</div><div class="actions" id="pick"></div><div class="sub" id="how" style="margin-top:8px">Even/Odd trades. Normal trades need 60%. This setting controls the recovery threshold after a loss.</div></section><section class="panel"><b>Status log</b><div class="sub">Signal checks made by this page while it is open, using the bot\'s rule. Not the bot\'s own log.</div><div id="lg" style="max-height:220px;overflow:auto;font-size:13px;margin-top:8px"></div></section>';
+box.innerHTML='<section class="panel"><b>Next trade</b><div id="nx" style="font-size:20px;font-weight:700;margin:6px 0">Checking…</div><div class="sub" id="nxwhy"></div><div id="odds" style="margin-top:8px;font-weight:700"></div></section><section class="panel"><b>Recovery signal</b><div id="cur" style="margin:6px 0">Loading…</div><div class="actions" id="pick"></div><div class="sub" id="how" style="margin-top:8px">Even/Odd trades. Normal trades need 60%. This setting controls the recovery threshold after a loss. Recovery has no step limit and no break.</div></section><section class="panel"><b>Status log</b><div class="sub">Signal checks made by this page while it is open, using the bot\'s rule. Not the bot\'s own log.</div><div id="lg" style="max-height:220px;overflow:auto;font-size:13px;margin-top:8px"></div></section>';
 document.querySelector(".stats").before(...box.children);
 const el=id=>document.getElementById(id);
 const clock=ms=>new Date(ms).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-let sig=null,last=null,min=60,paused=0;
+let sig=null,last=null,min=60;
 el("how").insertAdjacentHTML("beforebegin",'<input id="pw" type="password" placeholder="Password" autocomplete="current-password" style="width:100%;margin-top:10px;padding:10px;border-radius:9px;border:1px solid #343d50;background:#0b0d13;color:#eef0f6">');
 const LEVELS=[60,63,66,70];
 for(const v of LEVELS){
@@ -37,17 +37,18 @@ async function loadMin(){
 const log=text=>{const d=document.createElement("div");d.textContent=clock(Date.now())+"  "+text;el("lg").prepend(d);while(el("lg").children.length>200)el("lg").lastChild.remove();};
 // Normal trades need 60%; the selected recovery threshold applies after a loss.
 function plan(){
-  const rec=!!last&&last.profit<0&&last.profit>-1.2;
-  const lost=!!last&&last.profit<0;
-  return {lost,rec,need:rec?min:60,due:last?last.time*1000+(lost?300:1)*1000:0};
+  const rec=!!last&&last.lost>0;
+  return {rec,need:rec?min:60,due:last?last.time*1000+1000:0};
 }
+// The bot's stake rule: win back the money lost plus one normal win (about 95% payout).
+const nextStake=lost=>Math.ceil((lost+0.33)/0.954*100-1e-6)/100;
 function draw(){
   if(!last){el("nx").textContent="Waiting for trade data…";return;}
   const p=plan(),left=Math.ceil((p.due-Date.now())/1000);
-  const risk=!p.rec?"$0.35":last.profit>-0.5?"about $0.75":"about $1.60";
+  const risk=!p.rec?"$0.35":(last.more?"more than $":"about $")+nextStake(last.lost).toFixed(2);
   el("odds").textContent="Chance of losing this trade: 50% (1 in 2). At risk: "+risk+". A higher signal does not lower this chance.";
-  el("nx").textContent=left>0?(p.lost?"Service break until ":"Not before ")+clock(p.due)+" (in "+Math.floor(left/60)+"m "+String(left%60).padStart(2,"0")+"s)":sig&&sig.conf>=p.need?"Due now: signal is high enough":"Waiting for a signal of "+p.need+"% or higher";
-  el("nxwhy").textContent=(p.rec?"Recovering the last loss. ":"")+"Needs "+p.need+"% or higher. Last trade: "+clock(last.time*1000)+".";
+  el("nx").textContent=left>0?"Not before "+clock(p.due)+" (in "+Math.floor(left/60)+"m "+String(left%60).padStart(2,"0")+"s)":sig&&sig.conf>=p.need?"Due now: signal is high enough":"Waiting for a signal of "+p.need+"% or higher";
+  el("nxwhy").textContent=(p.rec?"Winning back $"+last.lost.toFixed(2)+(last.more?" or more":"")+". ":"")+"Needs "+p.need+"% or higher. Last trade: "+clock(last.time*1000)+".";
 }
 async function loadLast(){
   try{
@@ -56,7 +57,11 @@ async function loadLast(){
       if(!r.ok)throw new Error(d.error||("HTTP "+r.status));
       const t=d.latest_trade||(d.trades||[]).reduce((a,b)=>!a||Number(b.time)>Number(a.time)?b:a,null);
       if(!t)continue;
-      const next={time:Number(t.time),profit:Number(t.profit)};
+      // Money lost since the last win, from the newest trades.
+      const rows=(d.trades||[t]).slice().sort((a,b)=>Number(b.time)-Number(a.time));
+      let lost=0,n=0;
+      while(n<rows.length&&Number(rows[n].profit)<0)lost-=Number(rows[n++].profit);
+      const next={time:Number(t.time),profit:Number(t.profit),lost:Math.round(lost*100)/100,more:n>0&&n===rows.length};
       if(last&&next.time>last.time){log("New trade: "+(next.profit>0?"won":"lost")+" "+next.profit.toFixed(2));document.getElementById("refresh").click();}
       last=next;break;
     }
@@ -84,12 +89,6 @@ function read(){
   });
 }
 async function check(){
-  const b=plan();
-  if(b.lost&&Date.now()<b.due){
-    sig=null;
-    if(paused!==b.due){paused=b.due;log("Loss: 5-minute service break until "+clock(b.due)+", no scanning.");}
-    return draw();
-  }
   try{
     sig=await read();
     const p=plan(),s="best "+sig.conf.toFixed(1)+"% (buy "+sig.side+")";
