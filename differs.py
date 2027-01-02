@@ -460,6 +460,14 @@ async def main():
                                 before, currency = await read_balance(api)
                                 step, lost = load_recovery()
                                 stake = await recovery_stake(api, market, digit, currency, lost)
+                                if step and before < stake:
+                                    # Too little money to recover: give up on that loss.
+                                    log.warning("RECOVERY dropped: stake %s is above balance %s %s; leaving the loss of %s.",
+                                                stake, before, currency, lost)
+                                    save_recovery(0, Decimal("0"))
+                                    step, lost, stake = 0, Decimal("0"), STAKE
+                                    if confidence < MIN_CONFIDENCE:
+                                        continue  # a normal trade needs the normal signal
                                 if before >= stake:
                                     # Saved before buying, so an error cannot cause a repeat.
                                     with open(LAST_TRADE_FILE, "w") as f:
