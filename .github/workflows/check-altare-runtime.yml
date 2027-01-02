@@ -3,7 +3,7 @@ name: Verify Altare Deriv bot process
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [bot-backup]
     paths:
       - .github/workflows/check-altare-runtime.yml
       - differs.py
@@ -85,8 +85,8 @@ jobs:
             echo "::error::Expected exactly one bot process, found $BOT_COUNT."
             exit 1
           fi
-          if ! grep -q 'required=83.0%' bot.log 2>/dev/null; then
-            echo "::error::No log entry confirms the 83 percent threshold."
+          if ! grep -q 'required=60.0%' bot.log 2>/dev/null; then
+            echo "::error::No log entry confirms the 60 percent threshold."
             exit 1
           fi
           if ! pgrep -f '[v]env/bin/python -u /opt/planb/differs.py' >/dev/null 2>&1; then

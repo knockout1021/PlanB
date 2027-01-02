@@ -3,7 +3,8 @@
 Looks at the last digits of recent Volatility ticks and, when one parity (even
 or odd) has filled at least MIN_CONFIDENCE percent of a window, buys the other
 one. The signal describes past ticks only; it does not change the next tick's
-odds. Every loss starts a 5-minute break. It only connects to the demo account.
+odds. After a loss the stake grows until the money lost is won back, with no
+step limit and no break. It only connects to the demo account.
 """
 import asyncio
 import logging
@@ -23,16 +24,14 @@ TRADE_COOLDOWN = 1  # at most one new trade per second; settlement takes longer
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "60"))
 SETTLE_TIMEOUT = 35
-# Loss recovery (demo only): after a loss, the next stake is sized to win
-# it back. Capped: each step is about twice the one before.
-RECOVERY_STEPS = 2
-RECOVERY_WAIT = 1  # the 5-minute loss break below is what applies after a loss
-# After every loss the bot stops completely (no connection for scanning, no trades)
-# and runs one service check. Saved on disk so a restart cannot cut the break short.
-LOSS_PAUSE = 5 * 60
-PAUSE_FILE = os.environ.get("PAUSE_FILE", "pause_until.txt")
+# Loss recovery (demo only): after a loss, the next stake is sized to win the
+# money back. There is no step limit: each stake is about twice the one before,
+# and it only stops when the balance (or Deriv) cannot take the next stake.
+RECOVERY_WAIT = 1
 RECOVERY_MIN_CONFIDENCE = Decimal("60")
 RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery_evenodd.txt")
+# The contract now open, so a dropped connection or restart cannot lose its result.
+OPEN_FILE = os.environ.get("OPEN_FILE", "open_trade.txt")
 log = logging.getLogger("differs")
 
 
@@ -110,7 +109,7 @@ def save_recovery(step, lost):
 
 def next_recovery(step, lost, stake, profit):
     """Return (step, lost) after a settled trade."""
-    if profit > 0 or step >= RECOVERY_STEPS:
+    if profit > 0:
         return 0, Decimal("0")
     return step + 1, lost + (-profit if profit < 0 else stake)
 
@@ -148,6 +147,13 @@ async def execute_trade(api, market, side, currency, stake):
     log.info("OPENED DEMO contract=%s market=%s target=%s stake=%s %s",
              contract_id, market, side, stake, currency)
 
+    with open(OPEN_FILE, "w") as f:
+        f.write(f"{contract_id} {stake}")
+    return contract_id, await wait_result(api, contract_id)
+
+
+async def wait_result(api, contract_id):
+    """Poll one contract until it is sold and return its profit."""
     deadline = time.monotonic() + SETTLE_TIMEOUT
     while time.monotonic() < deadline:
         await asyncio.sleep(1)
@@ -156,9 +162,31 @@ async def execute_trade(api, market, side, currency, stake):
             "contract_id": contract_id,
         }))["proposal_open_contract"]
         if contract.get("is_sold"):
-            profit = Decimal(str(contract.get("profit", "0")))
-            return contract_id, profit
+            return Decimal(str(contract.get("profit", "0")))
     raise RuntimeError(f"Contract {contract_id} did not settle within {SETTLE_TIMEOUT}s")
+
+
+def open_trade():
+    try:
+        with open(OPEN_FILE) as f:
+            contract_id, stake = f.read().split()
+        return int(contract_id), Decimal(stake)
+    except (OSError, ValueError, ArithmeticError):
+        return None
+
+
+def close_trade():
+    try:
+        os.remove(OPEN_FILE)
+    except FileNotFoundError:
+        pass
+
+
+def record_result(stake, profit):
+    """Update the money still to win back, then forget the open contract."""
+    step, lost = load_recovery()
+    save_recovery(*next_recovery(step, lost, stake, profit))
+    close_trade()
 
 
 def last_trade_time():
@@ -167,33 +195,6 @@ def last_trade_time():
             return float(f.read())
     except (OSError, ValueError):
         return 0.0
-
-
-
-def pause_left():
-    try:
-        with open(PAUSE_FILE) as f:
-            return max(0.0, float(f.read()) - time.time())
-    except (OSError, ValueError):
-        return 0.0
-
-
-def set_pause(seconds):
-    with open(PAUSE_FILE, "w") as f:
-        f.write(str(time.time() + seconds))
-
-
-async def service_break(websockets, left):
-    """One connection and balance check, then stay idle for the rest of the break."""
-    log.info("SERVICE BREAK after a loss: no scanning or trading for %.0fs.", left)
-    try:
-        async with websockets.connect(bot.socket_url()) as ws:
-            balance, currency = await read_balance(bot.Deriv(ws))
-        log.info("SERVICE CHECK OK: connected to Deriv demo, balance %s %s.", balance, currency)
-    except Exception as exc:
-        log.warning("SERVICE CHECK FAILED: %s", exc)
-    await asyncio.sleep(pause_left())
-    log.info("SERVICE BREAK over: scanning again.")
 
 
 # US stock indices use Rise/Fall digital options (CALL/PUT), not Digit Differs.
@@ -363,9 +364,7 @@ async def us_fallback_trade(api, us_markets):
         return
     with open(LAST_TRADE_FILE, "w") as f:
         f.write(str(time.time()))
-    set_pause(US_SETTLE_TIMEOUT + LOSS_PAUSE)
     contract_id, profit = await execute_us_trade(api, symbol, direction, currency)
-    set_pause(0 if profit > 0 else LOSS_PAUSE)
     after, _ = await read_balance(api)
     log.info("SETTLED DEMO contract=%s market=%s direction=%s profit=%+.2f %s balance_before=%s balance_after=%s",
              contract_id, name, direction, profit, currency, before, after)
@@ -384,16 +383,29 @@ async def main():
     wins = losses = trades = 0
     session_pl = Decimal("0")
     recent = []
+    unread = 0  # failed attempts to read an open contract
 
     while True:
         cycle_started = time.monotonic()
-        left = pause_left()
-        if left > 0:
-            await service_break(websockets, left)
-            continue
         try:
             async with websockets.connect(bot.socket_url()) as ws:
                 api = bot.Deriv(ws)
+                pending = open_trade()
+                if pending:
+                    # Find out how the last trade ended before placing another.
+                    contract_id, pending_stake = pending
+                    try:
+                        profit = await wait_result(api, contract_id)
+                    except RuntimeError as exc:
+                        unread += 1
+                        if unread < 5:
+                            raise
+                        log.warning("Gave up reading contract=%s: %s", contract_id, exc)
+                        close_trade()
+                    else:
+                        record_result(pending_stake, profit)
+                        log.info("LATE RESULT contract=%s profit=%+.2f", contract_id, profit)
+                    unread = 0
                 try:
                     us_markets = await discover_us_markets(api)
                 except Exception as exc:
@@ -456,21 +468,24 @@ async def main():
                                     if confidence < MIN_CONFIDENCE:
                                         continue  # a normal trade needs the normal signal
                                 if before >= stake:
-                                    # Saved before buying, so an error cannot cause a repeat.
+                                    # Start of the 1-second cooldown.
                                     with open(LAST_TRADE_FILE, "w") as f:
                                         f.write(str(time.time()))
-                                    # Reset first: an unknown result must not repeat a big stake.
-                                    save_recovery(0, Decimal("0"))
-                                    # Assume a loss until the result is known.
-                                    set_pause(SETTLE_TIMEOUT + LOSS_PAUSE)
                                     if step:
-                                        log.info("RECOVERY step %d of %d: stake=%s to win back %s",
-                                                 step, RECOVERY_STEPS, stake, lost)
-                                    contract_id, profit = await execute_trade(
-                                        api, market, side, currency, stake
-                                    )
-                                    save_recovery(*next_recovery(step, lost, stake, profit))
-                                    set_pause(0 if profit > 0 else LOSS_PAUSE)
+                                        log.info("RECOVERY step %d: stake=%s to win back %s",
+                                                 step, stake, lost)
+                                    try:
+                                        contract_id, profit = await execute_trade(
+                                            api, market, side, currency, stake
+                                        )
+                                    except RuntimeError as exc:
+                                        refused = any(w in str(exc).lower() for w in ("stake", "payout"))
+                                        if step and refused and not open_trade():
+                                            log.warning("RECOVERY dropped: Deriv refused stake %s (%s); leaving the loss of %s.",
+                                                        stake, exc, lost)
+                                            save_recovery(0, Decimal("0"))
+                                        raise
+                                    record_result(stake, profit)
                                     after, _ = await read_balance(api)
                                     trades += 1
                                     session_pl += profit

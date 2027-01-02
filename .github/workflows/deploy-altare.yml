@@ -3,7 +3,7 @@ name: Configure and deploy Deriv bot to Altare
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [bot-backup]
     paths:
       - .github/workflows/deploy-altare.yml
       - differs.py
@@ -122,7 +122,7 @@ jobs:
             set -a
             . /opt/planb/deriv.env
             set +a
-            echo "$(date -Is) supervisor: starting demo Digit Differs bot"
+            echo "$(date -Is) supervisor: starting demo Even/Odd bot"
             /opt/planb/venv/bin/python -u /opt/planb/differs.py >> /opt/planb/bot.log 2>&1
             rc=$?
             echo "$(date -Is) supervisor: bot exited with code $rc; restarting in 5 seconds" >> /opt/planb/bot.log
