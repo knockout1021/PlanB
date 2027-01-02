@@ -1,0 +1,62 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>My Trades (DEMO)</title><style>
+*{box-sizing:border-box;border-radius:0!important}body{margin:0;height:100dvh;overflow:hidden;font:13px Tahoma,"MS Sans Serif",Verdana,sans-serif;color:#000;background:#008080}
+button,#task,#menu,#win{background:#c0c0c0;border:2px solid;border-color:#fff #404040 #404040 #fff}button{font:inherit;color:#000;cursor:pointer;padding:6px 10px}button:active,.period.active,#task button.on{border-color:#404040 #fff #fff #404040;background:#dfdfdf;font-weight:700}
+#icon{background:none!important;border:0!important;color:#fff;width:88px;margin:10px 8px;display:grid;justify-items:center;gap:4px}
+.ico{width:40px;height:40px;display:grid;place-items:center;background:#c0c0c0!important;border:2px solid;border-color:#fff #404040 #404040 #fff;text-shadow:none}.ico img{width:70%;height:70%}
+#win{position:fixed;inset:6px 6px 44px;max-width:760px;margin:auto;display:flex;flex-direction:column;padding:2px}#win[hidden],#menu[hidden]{display:none}
+#bar{display:flex;align-items:center;gap:2px;background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font-weight:700;padding:2px 2px 2px 6px}#bar span{flex:1}#bar button{width:26px;height:22px;padding:0}#bar img{width:16px;height:16px;vertical-align:middle}
+main{flex:1;overflow:auto;padding:8px}h1{font-size:15px;margin:0}.sub{color:#222;font-size:12px}.actions{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}hr{display:none}
+.panel,.stat{border:2px solid;border-color:#404040 #fff #fff #404040;padding:8px;margin:8px 0}.panel>b:first-child{display:block;margin-bottom:6px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:6px}.stats .stat{margin:0}.stat b{display:block;font-size:17px;background:#fff;padding:3px 5px;margin-top:3px}
+input,#days,#lg{background:#fff!important;color:#000!important;border:2px solid!important;border-color:#404040 #fff #fff #404040!important}#days,#lg{padding:4px;margin-top:6px}
+.win{color:#006400}.loss{color:#a00000}.day{border-bottom:1px solid #808080;padding:6px 0}.day summary{display:flex;justify-content:space-between;cursor:pointer}
+.trade{display:grid;grid-template-columns:70px 1fr auto;gap:6px;padding:4px;border-top:1px dotted #808080;font:12px "Courier New",monospace}.trade.lost{background:#ffd9d9}
+#task{position:fixed;left:0;right:0;bottom:0;height:40px;display:flex;justify-content:flex-start!important;align-items:center;gap:2px;padding-left:2px}
+#task button{width:34px;height:32px;padding:0;display:grid;place-items:center}#task #start{width:54px;font-weight:700}#task .ico{width:22px;height:22px;border:0}
+#clock{position:absolute;right:3px;top:3px;bottom:3px;padding:0 5px;text-align:right;font-size:11px;border:1px solid;border-color:#404040 #fff #fff #404040}
+#menu{position:fixed;left:2px;bottom:40px;width:220px;padding:6px}#menu button{width:100%;display:flex;gap:8px;align-items:center;border:0}
+</style></head><body><button id="icon"><span class="ico"><img src="https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@1.1.348/icons/data_trending_24_filled.svg" alt=""></span>My Trades</button>
+<div id="win" hidden><div id="bar"><span>My Trades (DEMO)</span><button id="min" aria-label="Minimise"><img src="https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@1.1.348/icons/subtract_20_regular.svg" alt=""></button><button id="close" aria-label="Close"><img src="https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@1.1.348/icons/dismiss_20_regular.svg" alt=""></button></div>
+<main>
+<div class="top"><div><h1>PlanB trades (DEMO)</h1><div class="sub">Direct Deriv history · switch trade period</div></div><div class="actions"><button class="period" data-period="daily">Daily</button><button class="period active" data-period="weekly">Weekly</button><button class="period" data-period="monthly">Monthly</button><button class="period" data-period="yearly">Yearly</button><button id="refresh">Refresh</button></div></div>
+<hr><div id="status" class="sub" style="margin:12px 0">Loading weekly trade history…</div>
+<div class="stats"><div class="stat"><span>Current demo balance</span><b id="balance">–</b></div><div class="stat"><span id="countLabel">Trades this week</span><b id="count">–</b></div><div class="stat"><span id="profitLabel">Weekly profit / loss</span><b id="profit">–</b></div></div>
+<section class="panel"><b id="tableTitle">Trade history</b><div class="sub" id="range">Newest first</div><div class="sub" id="checked"></div><div id="days"></div></section></main></div>
+<div id="menu" hidden><div class="sub">Programs</div><button id="pin"><span class="ico"><img src="https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@1.1.348/icons/data_trending_24_filled.svg" alt=""></span>My Trades</button></div>
+<div id="task"><button id="start" aria-label="Start">Start</button><button id="app" aria-label="My Trades"><span class="ico"><img src="https://cdn.jsdelivr.net/npm/@fluentui/svg-icons@1.1.348/icons/data_trending_24_filled.svg" alt=""></span></button><div id="clock"></div></div>
+<script>
+(()=>{const g=id=>document.getElementById(id),show=v=>{g("win").hidden=!v;g("menu").hidden=true;g("app").classList.toggle("on",v);};
+g("icon").onclick=g("pin").onclick=()=>show(true);g("close").onclick=()=>{show(false);document.querySelector("main").scrollTop=0;};g("min").onclick=()=>show(false);
+g("app").onclick=()=>show(g("win").hidden);g("start").onclick=()=>g("menu").hidden=!g("menu").hidden;
+const tick=()=>{const d=new Date();g("clock").innerHTML=d.toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})+"<br>"+d.toLocaleDateString();};tick();setInterval(tick,10000);})();
+</script>
+<script>
+const $=id=>document.getElementById(id);let selected="weekly";
+const labels={daily:"today",weekly:"this week",monthly:"this month",yearly:"this year"};
+const fmtMoney=(v,c="USD")=>v==null?"–":(v<0?"-":"")+c+" "+Math.abs(Number(v)).toFixed(2),fmtTime=v=>v?new Date(Number(v)*1000).toLocaleString([],{year:"numeric",month:"short",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit"}):"–";
+const open=new Map(),el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;};
+const money=(v,c)=>(v>0.004?"+":"")+fmtMoney(Math.abs(v)<0.005?0:v,c),tone=v=>v<-0.004?"loss":"win",hm=t=>new Date(t*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"});
+function render(d){
+const now=new Date(),start=new Date(now);start.setHours(0,0,0,0);
+if(selected==="weekly")start.setDate(start.getDate()-((start.getDay()+6)%7));
+else if(selected==="monthly")start.setDate(1);
+else if(selected==="yearly")start.setMonth(0,1);
+const a=(d.trades||[]).filter(t=>Number(t.time)*1000>=start.getTime()).sort((x,y)=>y.time-x.time),c=d.currency||"USD",add=l=>l.reduce((s,t)=>s+(Number(t.profit)||0),0),sum=add(a),label=labels[selected];
+$("balance").textContent=fmtMoney(d.current_balance,c);$("count").textContent=String(a.length);$("profit").textContent=money(sum,c);$("profit").className=tone(sum);
+$("countLabel").textContent="Trades "+label;$("profitLabel").textContent="Profit / loss "+label;$("tableTitle").textContent="Trade history "+label;
+$("range").textContent="Tap a day to show or hide its trades."+(d.pagination_complete===false?" Some older trades are not shown.":"");
+$("checked").textContent="Updated "+fmtTime(d.checked_at);$("status").textContent=d.status||"Trade history loaded.";
+const days=new Map();for(const t of a){const k=new Date(t.time*1000).toDateString();if(!days.has(k))days.set(k,[]);days.get(k).push(t);}
+if(!a.length){$("days").replaceChildren(el("div","empty","No trades "+label+" yet."));return;}
+$("days").replaceChildren(...[...days].map(([k,l],i)=>{
+const box=el("details","day"),head=el("summary"),left=el("div"),total=add(l),wins=l.filter(t=>t.profit>0).length;
+left.append(el("b",null,new Date(l[0].time*1000).toLocaleDateString([],{weekday:"short",day:"numeric",month:"short"})),el("div","sub",l.length+" trades · "+wins+" won · "+(l.length-wins)+" lost"));
+head.append(left,el("b",tone(total),money(total,c)));box.append(head);
+const fill=()=>{if(box.children.length>1)return;box.append(...l.map(t=>{const r=el("div","trade"+(t.profit<0?" lost":"")),p=Number(t.profit)||0;r.append(el("span",null,hm(t.time)),el("span","sub",(t.profit<0?"Lost":"Won")+" · stake "+Number(t.buy_price).toFixed(2)),el("b",tone(p),money(p,c)));return r;}));};
+box.open=open.has(k)?open.get(k):i===0;if(box.open)fill();
+box.addEventListener("toggle",()=>{open.set(k,box.open);if(box.open)fill();});
+return box;}));}
+async function refresh(method="GET"){const b=$("refresh");b.disabled=true;b.textContent="Loading…";$("status").textContent="Requesting "+labels[selected]+" trade history directly from Deriv…";try{const r=await fetch("/api/history?period="+selected,{method,cache:"no-store"}),d=await r.json();if(!r.ok)throw new Error(d.error||("HTTP "+r.status));render(d);}catch(e){$("status").textContent="Could not refresh Deriv history: "+e.message;}finally{b.disabled=false;b.textContent="Refresh";}}
+document.querySelectorAll("[data-period]").forEach(b=>b.addEventListener("click",()=>{selected=b.dataset.period;document.querySelectorAll("[data-period]").forEach(x=>x.classList.toggle("active",x===b));refresh("GET");}));
+$("refresh").addEventListener("click",()=>refresh("POST"));refresh("GET");
+</script><script src="/addon.js?v=classic"></script></body></html>

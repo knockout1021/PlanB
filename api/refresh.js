@@ -114,32 +114,29 @@ async function readDerivDemo() {
     ]);
     const balance = balanceResult.balance || {};
     const rows = historyResult.profit_table?.transactions || [];
-    const previous = rows.slice(1, 11).map(t => {
+    const trades = rows.map(t => {
       const buy = t.buy_price;
       const sell = t.sell_price;
       const profit = t.profit == null && buy != null && sell != null
         ? Number((Number(sell) - Number(buy)).toFixed(2))
-        : t.profit;
+        : Number(t.profit || 0);
       return {
         contract_id: t.contract_id,
         market: t.underlying_symbol || t.underlying || t.shortcode,
         contract_type: t.contract_type || t.contract_category,
-        time: t.sell_time || t.exit_tick_time || t.transaction_time,
+        time: t.sell_time || t.exit_tick_time || t.transaction_time || t.purchase_time,
         buy_price: buy,
         sell_price: sell,
         profit
       };
     });
+    const previous = trades.slice(1, 11);
     return {
       account_id: accountId,
       current_balance: balance.balance ?? null,
       currency: balance.currency || "USD",
-      latest_trade: rows[0] ? {
-        time: rows[0].sell_time || rows[0].purchase_time || rows[0].transaction_time,
-        profit: rows[0].profit == null
-          ? Number((Number(rows[0].sell_price) - Number(rows[0].buy_price)).toFixed(2))
-          : Number(rows[0].profit)
-      } : null,
+      latest_trade: trades[0] ? trades[0] : null,
+      trades: trades,
       trades_before_latest: previous,
       checked_at: Date.now() / 1000,
       status: rows.length ? "Live Deriv demo history loaded." : "No settled trade found in Deriv profit history."
