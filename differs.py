@@ -1,18 +1,16 @@
-"""Demo-only Deriv Digit Differs runner.
+"""Demo-only Deriv Even/Odd runner (the file keeps its old name for the deploy).
 
-Scans Volatility 50 Index ticks every few seconds. It selects the most
-frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. A 1-second cooldown
-separates trades, and every loss starts a 5-minute break. It
-only connects to the demo account and reads the real Deriv demo balance.
+Looks at the last digits of recent Volatility ticks and, when one parity (even
+or odd) has filled at least MIN_CONFIDENCE percent of a window, buys the other
+one. The signal describes past ticks only; it does not change the next tick's
+odds. Every loss starts a 5-minute break. It only connects to the demo account.
 """
 import asyncio
 import logging
 import os
 import sys
 import time
-from collections import Counter
-from decimal import Decimal, ROUND_UP
+from decimal import Decimal, ROUND_DOWN, ROUND_UP
 
 import bot
 
@@ -23,18 +21,18 @@ SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
 TRADE_COOLDOWN = 1  # at most one new trade per second; settlement takes longer
 # Saved on disk so a restart does not add an extra trade.
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
-MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
+MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "60"))
 SETTLE_TIMEOUT = 35
-# Loss recovery (demo only): after a Differs loss, the next stake is sized to win
-# it back. Capped, because each step is about 18 times the one before.
+# Loss recovery (demo only): after a loss, the next stake is sized to win
+# it back. Capped: each step is about twice the one before.
 RECOVERY_STEPS = 2
 RECOVERY_WAIT = 1  # the 5-minute loss break below is what applies after a loss
 # After every loss the bot stops completely (no connection for scanning, no trades)
 # and runs one service check. Saved on disk so a restart cannot cut the break short.
 LOSS_PAUSE = 5 * 60
 PAUSE_FILE = os.environ.get("PAUSE_FILE", "pause_until.txt")
-RECOVERY_MIN_CONFIDENCE = Decimal("89")  # 90 almost never occurs
-RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery.txt")
+RECOVERY_MIN_CONFIDENCE = Decimal("60")
+RECOVERY_FILE = os.environ.get("RECOVERY_FILE", "recovery_evenodd.txt")
 log = logging.getLogger("differs")
 
 
@@ -56,35 +54,24 @@ async def scan(api, market):
     if len(prices) < 30:
         raise RuntimeError(f"Not enough recent ticks to scan {market}")
 
-    # Each window is a competing candidate strategy. The largest window is
-    # capped by the available snapshot; each candidate chooses its most common
-    # final digit and scores the historical non-match frequency.
-    windows = sorted({n for n in (30, 50, 75, 100, 150, 200)
-                      if n <= len(prices)})
+    # Each window is a candidate: how one-sided is even against odd in it?
+    windows = [n for n in (30, 50, 75, 100) if n <= len(prices)]
     candidates = []
     for window in windows:
-        sample = prices[-window:]
-        counts = Counter(final_digit(price, pip_size) for price in sample)
-        highest = max(counts.values())
-        digit = min(d for d, count in counts.items() if count == highest)
-        confidence = (Decimal(window - counts[digit]) / Decimal(window)) * Decimal(100)
-        candidates.append((confidence, window, digit, counts[digit]))
+        digits = [final_digit(price, pip_size) for price in prices[-window:]]
+        evens = sum(d % 2 == 0 for d in digits)
+        majority = max(evens, window - evens)
+        side = "ODD" if evens * 2 >= window else "EVEN"  # bet against the majority
+        candidates.append((Decimal(majority * 100) / Decimal(window), window, side))
 
-    # Highest empirical score wins; ties prefer the larger sample to reduce
-    # sensitivity to a tiny window. This is a ranking heuristic, not a forecast.
-    confidence, window, digit, matching_count = max(
-        candidates, key=lambda item: (item[0], item[1])
-    )
-    board = " | ".join(
-        f"{size}t:D{candidate_digit}={score:.1f}%"
-        for score, size, candidate_digit, _ in candidates
-    )
+    # Highest share wins; ties prefer the larger sample.
+    confidence, window, side = max(candidates, key=lambda item: (item[0], item[1]))
+    board = " | ".join(f"{size}t:{s}={score:.1f}%" for score, size, s in candidates)
     log.info(
-        "SIGNAL CANDIDATES market=%s candidates=%d [%s] winner=D%d "
-        "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
-        market, len(candidates), board, digit, window, confidence, MIN_CONFIDENCE,
+        "SIGNAL CANDIDATES market=%s [%s] winner=%s window=%dt signal=%.1f%% required=%.1f%%",
+        market, board, side, window, confidence, MIN_CONFIDENCE,
     )
-    return digit, confidence, window
+    return side, confidence, window
 
 
 async def read_balance(api):
@@ -100,7 +87,7 @@ def chosen_recovery():
     try:
         with open(SIGNAL_FILE) as f:
             value = f.read().strip()
-        if value in ("86", "87", "88", "89"):
+        if value in ("60", "63", "66", "70"):
             return Decimal(value)
     except OSError:
         pass
@@ -128,38 +115,38 @@ def next_recovery(step, lost, stake, profit):
     return step + 1, lost + (-profit if profit < 0 else stake)
 
 
-async def recovery_stake(api, market, digit, currency, lost):
-    """Stake whose win covers the loss plus one normal 0.02 profit."""
+async def recovery_stake(api, market, side, currency, lost):
+    """Stake whose win covers the loss plus one normal win."""
     if not lost:
         return STAKE
     probe = (await api.call({
         "proposal": 1, "basis": "stake", "amount": 100, "currency": currency,
-        "contract_type": "DIGITDIFF", "underlying_symbol": market,
-        "duration": 1, "duration_unit": "t", "barrier": str(digit),
+        "contract_type": "DIGIT" + side, "underlying_symbol": market,
+        "duration": 1, "duration_unit": "t",
     }))["proposal"]
     ratio = (Decimal(str(probe["payout"])) - 100) / 100
-    return ((lost + Decimal("0.02")) / ratio).quantize(Decimal("0.01"), rounding=ROUND_UP)
+    normal_win = (STAKE * ratio).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+    return ((lost + normal_win) / ratio).quantize(Decimal("0.01"), rounding=ROUND_UP)
 
 
-async def execute_trade(api, market, digit, currency, stake):
+async def execute_trade(api, market, side, currency, stake):
     proposal = (await api.call({
         "proposal": 1,
         "basis": "stake",
         "amount": float(stake),
         "currency": currency,
-        "contract_type": "DIGITDIFF",
+        "contract_type": "DIGIT" + side,
         "underlying_symbol": market,
         "duration": 1,
         "duration_unit": "t",
-        "barrier": str(digit),
     }))["proposal"]
     bought = (await api.call({
         "buy": proposal["id"],
         "price": float(stake),
     }))["buy"]
     contract_id = bought["contract_id"]
-    log.info("OPENED DEMO contract=%s market=%s target=DIFFERS %d stake=%s %s",
-             contract_id, market, digit, stake, currency)
+    log.info("OPENED DEMO contract=%s market=%s target=%s stake=%s %s",
+             contract_id, market, side, stake, currency)
 
     deadline = time.monotonic() + SETTLE_TIMEOUT
     while time.monotonic() < deadline:
@@ -420,27 +407,27 @@ async def main():
                     ranked = []
                     for market in MARKETS:
                         try:
-                            digit, confidence, window = await scan(api, market)
-                            ranked.append((confidence, window, market, digit))
+                            side, confidence, window = await scan(api, market)
+                            ranked.append((confidence, window, market, side))
                         except Exception as exc:
                             log.warning("Market scan failed market=%s error=%s", market, exc)
                     if not ranked:
                         log.warning("No synthetic market produced a usable signal; checking US indices.")
                         await us_fallback_trade(api, us_markets)
                     else:
-                        confidence, window, market, digit = max(
+                        confidence, window, market, side = max(
                             ranked, key=lambda item: (item[0], item[1])
                         )
                         recovering = load_recovery()[0] > 0
                         minimum = chosen_recovery() if recovering else MIN_CONFIDENCE
                         board = " | ".join(
-                            f"{m}:D{d}={score:.1f}%/{w}t"
+                            f"{m}:{d}={score:.1f}%/{w}t"
                             for score, w, m, d in ranked
                         )
                         log.info(
-                            "MARKET COMPETITION [%s] WINNER=%s DIFFERS %d "
+                            "MARKET COMPETITION [%s] WINNER=%s %s "
                             "window=%dt empirical_confidence=%.1f%% required=%.1f%%",
-                            board, market, digit, window, confidence, minimum,
+                            board, market, side, window, confidence, minimum,
                         )
                         if recovering and confidence < minimum:
                             log.info("RECOVERY waiting for a %.0f%% signal, best is %.1f%%.",
@@ -459,7 +446,7 @@ async def main():
                             else:
                                 before, currency = await read_balance(api)
                                 step, lost = load_recovery()
-                                stake = await recovery_stake(api, market, digit, currency, lost)
+                                stake = await recovery_stake(api, market, side, currency, lost)
                                 if step and before < stake:
                                     # Too little money to recover: give up on that loss.
                                     log.warning("RECOVERY dropped: stake %s is above balance %s %s; leaving the loss of %s.",
@@ -480,7 +467,7 @@ async def main():
                                         log.info("RECOVERY step %d of %d: stake=%s to win back %s",
                                                  step, RECOVERY_STEPS, stake, lost)
                                     contract_id, profit = await execute_trade(
-                                        api, market, digit, currency, stake
+                                        api, market, side, currency, stake
                                     )
                                     save_recovery(*next_recovery(step, lost, stake, profit))
                                     set_pause(0 if profit > 0 else LOSS_PAUSE)
@@ -492,7 +479,7 @@ async def main():
                                     else:
                                         losses += 1
                                     win_rate = (wins / trades * 100) if trades else 0
-                                    recent.append((contract_id, market, digit, profit, after))
+                                    recent.append((contract_id, market, side, profit, after))
                                     recent = recent[-10:]
                                     log.info(
                                         "SETTLED DEMO contract=%s market=%s profit=%+.2f %s balance_before=%s "
@@ -502,7 +489,7 @@ async def main():
                                     )
                                     log.info("RECENT DEMO TRADES %s",
                                              " | ".join(
-                                                 f"{cid}:{m}:D{d}:{p:+.2f}:bal={bal}"
+                                                 f"{cid}:{m}:{d}:{p:+.2f}:bal={bal}"
                                                  for cid, m, d, p, bal in recent
                                              ))
                                 else:

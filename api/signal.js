@@ -19,7 +19,7 @@ module.exports = async function handler(req, res) {
     return reply(401, { error: "Wrong password." });
   }
   const signal = String(body.signal);
-  if (!["86", "87", "88", "89"].includes(signal)) return reply(400, { error: "Choose 86 to 89." });
+  if (!["60", "63", "66", "70"].includes(signal)) return reply(400, { error: "Choose 60, 63, 66 or 70." });
   const r = await fetch("https://api.github.com/repos/knockout1021/PlanB/actions/workflows/set-signal.yml/dispatches", {
     method: "POST",
     headers: {

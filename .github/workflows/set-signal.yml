@@ -6,8 +6,8 @@ on:
       signal:
         description: Minimum signal (%) for the recovery trade after a loss
         type: choice
-        options: ['86', '87', '88', '89']
-        default: '89'
+        options: ['60', '63', '66', '70']
+        default: '60'
 
 permissions:
   contents: write
@@ -30,7 +30,7 @@ jobs:
           SSHPASS: ${{ secrets.ALTARE_PASSWORD }}
         run: |
           set -euo pipefail
-          case "$SIGNAL" in 86|87|88|89) ;; *) echo "Choose 86 to 89"; exit 1 ;; esac
+          case "$SIGNAL" in 60|63|66|70) ;; *) echo "Choose 60, 63, 66 or 70"; exit 1 ;; esac
           command -v sshpass >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq sshpass; }
           mkdir -p "$HOME/.ssh"
           ssh-keyscan -p "$ALTARE_PORT" "$ALTARE_HOST" >> "$HOME/.ssh/known_hosts" 2>/dev/null
