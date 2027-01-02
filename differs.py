@@ -2,7 +2,7 @@
 
 Scans Volatility 50 Index ticks every few seconds. It selects the most
 frequent recent final digit as the digit to differ from, but only buys when
-the empirical non-match rate is at least MIN_CONFIDENCE. A 10-second cooldown
+the empirical non-match rate is at least MIN_CONFIDENCE. A 1-second cooldown
 separates trades, and every loss starts a 5-minute break. It
 only connects to the demo account and reads the real Deriv demo balance.
 """
@@ -20,7 +20,7 @@ MARKETS = tuple(dict.fromkeys(x.strip() for x in os.environ.get("MARKETS", "R_10
 STAKE = Decimal(os.environ.get("STAKE", "0.35"))
 SCAN_TICKS = max(30, int(os.environ.get("SCAN_TICKS", "100")))
 SCAN_INTERVAL = max(1, int(os.environ.get("SCAN_INTERVAL", "1")))
-TRADE_COOLDOWN = 10  # at most one new trade every 10 seconds
+TRADE_COOLDOWN = 1  # at most one new trade per second; settlement takes longer
 # Saved on disk so a restart does not add an extra trade.
 LAST_TRADE_FILE = os.environ.get("LAST_TRADE_FILE", "last_trade.txt")
 MIN_CONFIDENCE = Decimal(os.environ.get("MIN_CONFIDENCE", "83"))
@@ -28,7 +28,7 @@ SETTLE_TIMEOUT = 35
 # Loss recovery (demo only): after a Differs loss, the next stake is sized to win
 # it back. Capped, because each step is about 18 times the one before.
 RECOVERY_STEPS = 2
-RECOVERY_WAIT = 10  # the 5-minute loss break below is what applies after a loss
+RECOVERY_WAIT = 1  # the 5-minute loss break below is what applies after a loss
 # After every loss the bot stops completely (no connection for scanning, no trades)
 # and runs one service check. Saved on disk so a restart cannot cut the break short.
 LOSS_PAUSE = 5 * 60
